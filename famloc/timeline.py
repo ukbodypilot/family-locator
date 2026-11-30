@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "7"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "9"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -650,7 +650,7 @@ def _overture_penalty(cat: str, stop_s: float) -> float:
     c = cat.split("=", 1)[-1]
     pen = 0.0
     for words, v in ((("parking",), 60), (("atm", "bitcoin"), 40), (("real_estate", "apartment", "residential",
-                     "landmark", "structure", "building", "public_and_government"), 30),
+                     "landmark", "structure", "building", "public_and_government", "bridge"), 30),
                      (("travel_service", "transportation"), 20), (("park",), 15)):
         if any(w in c for w in words):
             pen = max(pen, v)
@@ -683,12 +683,14 @@ def _place_candidates(lat, lon, P, stop_s: float = 0) -> list[dict]:
              "_conf": p.get("conf"), "_updated": p.get("updated"), "_lat": p["lat"], "_lon": p["lon"]}
         twin = next((m for m in merged if _norm_name(m["name"]) == _norm_name(c["name"]) and src not in m["sources"]
                      and haversine_m(m["_lat"], m["_lon"], c["_lat"], c["_lon"]) <= 80), None)
-        if twin:   # same business in both sources: best geometry, Overture's confidence, both sources
+        if twin:   # same business in both sources: best geometry, Overture's confidence, both sources;
+            # the higher category penalty (a bridge in either source is a bridge)
             twin["sources"].append(src)
+            twin["_pen"] = max(twin["_pen"], c["_pen"])
             if c["_d_eff"] < twin["_d_eff"]:
                 twin.update(distance_m=c["distance_m"], _d_eff=c["_d_eff"], inside_area=c["inside_area"])
             if src == "overture":
-                twin.update(_conf=c["_conf"], _updated=c["_updated"], _pen=min(twin["_pen"], c["_pen"]))
+                twin.update(_conf=c["_conf"], _updated=c["_updated"], _pen=max(twin["_pen"], c["_pen"]))
                 twin["address"] = twin["address"] or c["address"]
             continue
         merged.append(c)
@@ -1171,6 +1173,7 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
                "straight_line_m": round(_d(rp[0], rp[-1]))}
         path_m = sum(_d(x, y) for x, y in zip(rp, rp[1:]))
         forced = _ov(ovs, "mode", leg["start"], leg["end"])
+        vcls = None
         if run["cls"] == "gap":
             leg.update(mode="unknown", confidence="low",
                        reasons=[f"no fixes for {_dur(leg['end'] - leg['start'])}"])
@@ -1183,6 +1186,7 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
                                 "(bike, run, or slow traffic)"])
         else:
             c = classify_vehicle(rp, P)
+            vcls = c
             leg.update(mode=c["mode"], confidence=c["confidence"], reasons=c["reasons"], rail_check=c["info"])
             if c["mode"] == "train":
                 leg["train"] = train_details(rp, P, c)
@@ -1199,7 +1203,20 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
         if leg["mode"] in ("car", "walk", "vehicle") and P["match"] and not no_match:
             walk_rough = leg["mode"] == "walk" and statistics.median(_acc(p) for p in rp) > P["walk_max_acc_for_roads_m"]
             m = match_run(rp, "walk" if leg["mode"] == "walk" else "car", P, matcher)
-            if leg["mode"] == "vehicle":
+            q = m.get("quality") or {}
+            road_bad = bool(m.get("error")) or q.get("matched_frac", 0) < 0.6 or q.get("gap_share", 0) > 0.25 \
+                or q.get("detour_legs", 0) > 0
+            if leg["mode"] == "car" and leg.get("alongside_rail") and road_bad and not forced:
+                # on a railway the whole way and the roads can't explain it: a train whose station
+                # stops the (rough, underground) fixes didn't show
+                leg.update(mode="train", confidence="medium")
+                leg["reasons"].append("the road network can't explain the route, the railway can")
+                leg["train"] = train_details(rp, P, {"line": leg["alongside_rail"] if isinstance(leg["alongside_rail"], str)
+                                                     else None, "stations_stopped": (vcls or {}).get("stations_stopped", [])})
+                leg.pop("alongside_rail", None)
+                m = {"error": "train: not matched to roads"}
+                leg["distance_method"] = "fix_to_fix_along_rail"
+            elif leg["mode"] == "vehicle":
                 # no rail data here: a clean match on the road network says car (a train can't be ruled out)
                 q = m.get("quality") or {}
                 if not m.get("error") and q.get("matched_frac", 0) >= 0.8 and not q.get("detour_legs") \
@@ -1209,7 +1226,9 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
                 else:
                     m = {"error": "not matched: mode unknown"}
             leg["match_request"] = m.get("req")
-            if m.get("error"):
+            if m.get("error") and leg["mode"] == "train":
+                pass
+            elif m.get("error"):
                 leg["route_note"] = f"not map-matched: {m['error']}"
             else:
                 leg["route_confidence"] = m["confidence"]

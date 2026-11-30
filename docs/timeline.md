@@ -120,7 +120,11 @@ add `"breakage_distance"` to `customizable`. (A timeline leg whose route has gap
 Copy `~/valhalla/custom_files` (without the `.osm.pbf`) to the Family Locator machine, install
 `deploy/famloc-valhalla.service` (serves it on 127.0.0.1:8002 with about 300 MB of memory) and set
 `valhalla_url = "http://127.0.0.1:8002"` in `data/config.toml`. Several regions: put all the extracts in
-`custom_files` before building (Valhalla builds one tile set from every `.pbf` there).
+`custom_files` before building (Valhalla builds one tile set from every `.pbf` there, e.g.
+Southern California + Japan's Kanto and Kansai: about 2.3 GB, 15 minutes on 6 threads), run
+`osm_extract.py` and `overture_extract.py` once per region, and copy the `.sqlite` files to `data/osm/`.
+Names come out in English where the map data has them (`name:en`), else in the local language.
+Times are told in the time zone of where the person was (needs `timezonefinder`).
 
 Without Valhalla the timeline still finds stops and modes, names places from the extract, and
 measures distance fix to fix; it says roads are not named. Without the extract, places come only

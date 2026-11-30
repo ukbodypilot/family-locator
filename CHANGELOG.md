@@ -4,6 +4,12 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- Timeline: more regions are just more files: one Valhalla tile set built from several extracts, and an
+  OSM + Overture database per region in data/osm/ (tested with Southern California + Kanto + Kansai).
+- Timeline trains: a vehicle leg that follows a railway the whole way and that the road network can't
+  explain (big gaps, few fixes matched) is a train, even when rough or underground fixes hide its station
+  stops. A structure (bridge...) in either place source is never a stop's name.
+
 - **Timeline place names from Overture Maps too** (`tools/overture_extract.py`): fresher than
   OpenStreetMap for businesses, with a confidence per place. Both sources are merged; Overture's
   confidence decides between a stale and a current name at the same spot; when adjacent units (or units
