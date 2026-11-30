@@ -645,18 +645,30 @@ async function loadPoints() {
    its label. The server stores every run, so redrawing the same window is cheap. */
 const TL_COL = { car: "#29b6f6", walk: "#66bb6a", train: "#ff7043", vehicle: "#bdbdbd", unknown: "#9e9e9e" };
 const TL_MAX_S = 31 * 86400;
-let tlBusy = false, tlLast = 0;
+/* Each request is for one range. An answer for a range the page has since left (Live -> 6h while the
+   24 h timelines were still loading) is thrown away, and a request made while one is running is
+   queued, not dropped: otherwise the old range's routes stay drawn on the new range. */
+let tlBusy = false, tlLast = 0, tlAgain = false, tlSeq = 0;
 async function loadTimelineLayer() {
-  if (tlBusy || !(map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) return;
+  if (!(map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) return;
+  if (tlBusy) { tlAgain = true; return; }
   if (S.end - S.start > TL_MAX_S) { L_tl.clearLayers(); L_tlraw.clearLayers(); toast("The timeline covers up to 31 days: choose a shorter range.", 4000); return; }
   tlBusy = true; tlLast = now();
+  const seq = ++tlSeq, a = S.start, b = S.end;
+  L_tl.clearLayers(); L_tlraw.clearLayers();          // never leave another range's routes on show
   try {
     const ppl = S.people.filter(personOn).filter((p) => p.carried.length);
-    const res = await Promise.all(ppl.map((p) => api(`/api/timeline?person=${encodeURIComponent(p.name)}&start=${S.start}&end=${S.end}`, { timeout: 120000 })
+    const res = await Promise.all(ppl.map((p) => api(`/api/timeline?person=${encodeURIComponent(p.name)}&start=${a}&end=${b}`, { timeout: 120000 })
       .then((r) => [p, r]).catch((e) => [p, { error: e.message }])));
-    L_tl.clearLayers(); L_tlraw.clearLayers();
-    for (const [p, r] of res) if (!r.error) drawTimeline(p, r);
-  } finally { tlBusy = false; }
+    const stale = seq !== tlSeq || Math.abs(S.start - a) > 120 || Math.abs(S.end - b) > 120;
+    if (!stale) {
+      L_tl.clearLayers(); L_tlraw.clearLayers();
+      for (const [p, r] of res) if (!r.error) drawTimeline(p, r);
+    } else tlAgain = true;
+  } finally {
+    tlBusy = false;
+    if (tlAgain) { tlAgain = false; loadTimelineLayer(); }
+  }
 }
 function drawTimeline(p, r) {
   const today = new Date().toDateString();

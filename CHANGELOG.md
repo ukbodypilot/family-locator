@@ -4,6 +4,10 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- Fix: switching range while the timeline layer was still loading (Live, then 6h) left the previous
+  range's routes drawn on the new one. Each request now belongs to one range; answers for a range the
+  page has left are dropped and the new range is asked for. Page only.
+
 ## [3.2.0] -- 2026-11-30
 
 
