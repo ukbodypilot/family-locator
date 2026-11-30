@@ -52,7 +52,7 @@ def main() -> None:
     c = duckdb.connect()
     c.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
     rows = c.execute(f"""
-        SELECT id, names."primary" AS name,
+        SELECT id, COALESCE(names.common['en'], names."primary") AS name,
                COALESCE(basic_category, taxonomy."primary") AS cat,
                addresses[1].freeform AS street, addresses[1].locality AS town,
                (bbox.ymin + bbox.ymax) / 2 AS lat, (bbox.xmin + bbox.xmax) / 2 AS lon,

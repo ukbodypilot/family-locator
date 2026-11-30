@@ -4,3 +4,4 @@ fastapi>=0.120
 uvicorn>=0.30
 pillow>=11
 requests>=2.31
+timezonefinder>=6.5      # optional: timeline times in the local zone of the place (Tokyo...)

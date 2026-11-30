@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "5"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "7"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -220,8 +220,9 @@ def nearest_rail(lat, lon, m) -> dict | None:
 
 
 def osm_has_rail_data(lat, lon) -> bool:
-    """Whether any extract covers this spot (so 'no rail nearby' means something)."""
-    return bool(_near("addr", lat, lon, 3000) or _near("poi", lat, lon, 3000))
+    """Whether an OSM extract with railways covers this spot (so 'no rail nearby' means something).
+    Place-only sources (Overture) don't count: they know nothing about railways."""
+    return bool(_near("rail", lat, lon, 3000) or _near("station", lat, lon, 8000))
 
 
 # ----------------------------------------------------------------------------- Valhalla
@@ -298,12 +299,36 @@ def decode_polyline6(s: str) -> list[tuple[float, float]]:
 
 # ----------------------------------------------------------------------------- helpers
 
+# Times are told in the time zone of where the person was (a Tokyo evening is not a Pacific
+# morning). Set per build from the fixes; timezonefinder is optional (server's zone without it).
+_tz_local = threading.local()
+_tf = None
+
+
+def _zone_at(lat: float, lon: float):
+    global _tf
+    try:
+        from zoneinfo import ZoneInfo
+        if _tf is None:
+            from timezonefinder import TimezoneFinder
+            _tf = TimezoneFinder()
+        name = _tf.timezone_at(lat=lat, lng=lon)
+        return ZoneInfo(name) if name else None
+    except Exception:  # noqa: BLE001 - no package / unknown zone: fall back to the server's zone
+        return None
+
+
+def _dt(ts: float) -> datetime:
+    tz = getattr(_tz_local, "tz", None)
+    return datetime.fromtimestamp(ts, tz) if tz else datetime.fromtimestamp(ts).astimezone()
+
+
 def _fmt_t(ts: float) -> str:
-    return datetime.fromtimestamp(ts).strftime("%H:%M")
+    return _dt(ts).strftime("%H:%M")
 
 
 def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+    return _dt(ts).isoformat(timespec="seconds")
 
 
 def _dur(s: float) -> str:
@@ -1258,6 +1283,12 @@ def build(device_id: str, t0: float, t1: float, params: dict | None = None, *, o
         extra = [clean(load_points(o, t0 - pad, t1), P)[0] for o in others]
         pts, fused = fuse(pts, extra, P)
     ovs = _overrides(device_id, t0 - pad, t1)
+    win = [p for p in pts if p["ts"] >= t0] or pts[-1:]
+    if win:   # the zone where most of the window was spent
+        mid = win[len(win) // 2]
+        _tz_local.tz = _zone_at(mid["lat"], mid["lon"])
+    else:
+        _tz_local.tz = None
     dev = db.q1("SELECT name, owner, device_class FROM devices WHERE id=?", (device_id,)) or {}
     fences = _fences(viewer_id)
 
@@ -1421,6 +1452,7 @@ def _result(device_id, dev, owner, t0, t1, P, segments, raw, pts, dropped, fused
     return {
         "device_id": device_id, "device": dev.get("name"), "person": db.person_display(owner) if owner else None,
         "start": _iso(t0), "end": _iso(t1), "t0": t0, "t1": t1,
+        "timezone": str(getattr(_tz_local, "tz", None) or _server_zone()),
         "segments": segments,
         "input": {"points_in_window": len(in_win), "fix_sources": srcs, "dropped": dropped,
                   "fused_points": fused, "newest_point_id": max((p["id"] for p in raw), default=None),
@@ -1430,6 +1462,14 @@ def _result(device_id, dev, owner, t0, t1, P, segments, raw, pts, dropped, fused
         "map_matching": "on" if matcher.version() and P["match"] else
                         ("off by request" if not P["match"] else "unavailable: roads not named, distances fix-to-fix"),
     }
+
+
+def _server_zone() -> str:
+    try:
+        import os
+        return os.path.realpath("/etc/localtime").split("zoneinfo/")[-1]
+    except OSError:
+        return str(datetime.now().astimezone().tzinfo)
 
 
 def versions(matcher: Matcher) -> dict:
@@ -1467,7 +1507,9 @@ def _place_text(p: dict) -> str:
 def narrate(res: dict) -> str:
     who = res.get("person") or res.get("device") or res["device_id"]
     segs = res["segments"]
-    out = [f"{who}, {datetime.fromtimestamp(res['t0']):%a %d %b %H:%M}–{datetime.fromtimestamp(res['t1']):%H:%M}:"]
+    tzname = res.get("timezone")
+    out = [f"{who}, {_dt(res['t0']):%a %d %b %H:%M}–{_dt(res['t1']):%H:%M}"
+           + (f" ({tzname} time)" if tzname and tzname != _server_zone() else "") + ":"]
     for s in segs:
         if s["type"] == "stop":
             place = _place_text(s["place"])

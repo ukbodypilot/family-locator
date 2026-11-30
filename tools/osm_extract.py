@@ -41,6 +41,11 @@ RAIL = {"rail", "light_rail", "subway", "tram", "narrow_gauge", "monorail", "fun
 RAIL_ROUTES = {"train", "light_rail", "subway", "tram", "railway", "monorail"}
 
 
+def _name(tags) -> str | None:
+    """English name where OSM has one (Japan, ...), else the local name."""
+    return tags.get("name:en") or tags.get("name") or tags.get("brand:en") or tags.get("brand")
+
+
 def _category(tags) -> tuple[str, str] | None:
     for k in POI_KEYS:
         v = tags.get(k)
@@ -69,7 +74,7 @@ class Pass1(osmium.SimpleHandler):
     def relation(self, r):
         if r.tags.get("type") != "route" or r.tags.get("route") not in RAIL_ROUTES:
             return
-        name = r.tags.get("name") or r.tags.get("ref")
+        name = _name(r.tags) or r.tags.get("ref")
         if not name:
             return
         for m in r.members:
@@ -87,7 +92,7 @@ class Pass2(osmium.SimpleHandler):
 
     def _poi(self, oid, tags, lat, lon, size):
         cat = _category(tags)
-        name = tags.get("name") or tags.get("brand")
+        name = _name(tags)
         if not cat or not name:
             return
         cur = self.c.execute("INSERT INTO poi(osm,name,cat,addr,lat,lon,size) VALUES(?,?,?,?,?,?,?)",
@@ -99,7 +104,7 @@ class Pass2(osmium.SimpleHandler):
         rw, pt = tags.get("railway"), tags.get("public_transport")
         if rw not in ("station", "halt", "tram_stop") and not (pt == "station" and tags.get("train") == "yes"):
             return
-        name = tags.get("name")
+        name = _name(tags)
         if not name:
             return
         lines = ";".join(sorted(self.p1.stop_lines.get(oid, ()))) or None
@@ -126,7 +131,7 @@ class Pass2(osmium.SimpleHandler):
         rw = w.tags.get("railway")
         if rw in RAIL and w.tags.get("service") not in ("yard", "siding", "spur"):
             lines = ";".join(sorted(self.p1.way_lines.get(w.id, ()))) or None
-            name = w.tags.get("name")
+            name = _name(w.tags)
             try:
                 pts = [(nd.location.lat, nd.location.lon) for nd in w.nodes]
             except osmium.InvalidLocationError:
@@ -140,7 +145,7 @@ class Pass2(osmium.SimpleHandler):
 
     def area(self, a):
         tags = a.tags
-        named = _category(tags) and (tags.get("name") or tags.get("brand"))
+        named = _category(tags) and _name(tags)
         if not named and not (tags.get("addr:housenumber") and tags.get("addr:street")):
             return
         lats, lons = [], []
@@ -164,7 +169,7 @@ class Pass2(osmium.SimpleHandler):
             return
         oid = f"{'w' if a.from_way() else 'r'}{a.orig_id()}"
         cur = self.c.execute("INSERT INTO poi(osm,name,cat,addr,lat,lon,size) VALUES(?,?,?,?,?,?,?)",
-                             (oid, tags.get("name") or tags.get("brand"),
+                             (oid, _name(tags),
                               "{}={}".format(*_category(tags)), _addr(tags), lat, lon, size))
         self.c.execute("INSERT INTO poi_idx VALUES(?,?,?,?,?)", (cur.lastrowid, la0, la1, lo0, lo1))
         self.n["poi_area"] += 1
