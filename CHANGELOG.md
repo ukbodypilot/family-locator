@@ -4,6 +4,16 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **The moment on show is always in the timebar**: date and time ("Now" when live), and under it the
+  local time of the people on the map when they are in another time zone (from `/api/people` `tz`).
+  Hovering the timeline lanes shows a line under the cursor and the full date/time it points at (both
+  zones), so a click lands where you expect.
+- **One train ride is one ride**: the train's own stops (a few minutes at a station, platform walking
+  pace) and holes in the fixes only that train could cover (>= 100 km/h) no longer split it; the joined
+  ride is refitted to the railway in one piece and lists the stations it stopped at. Rough fixes that
+  cover a gap keep the ride going. Top speeds ignore impossible (> 360 km/h) GPS jumps.
+- Rail fitting loads a corridor along the fixes instead of a box around them (2-3x faster on long rides).
+
 - Train routes no longer run past a station and back: the start, end and waypoints are chosen by
   which track point makes the most direct route along the line (the nearest one can be on the other
   track, reached only via a crossover beyond the station), and any out-and-back spur left is cut.

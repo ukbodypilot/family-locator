@@ -303,7 +303,7 @@ function buildPeople(list) {
   S.people = list.map((p) => {
     const devs = S.devices.filter((d) => d.owner === p.name && d.source !== "photos");
     const carried = devs.filter((d) => kindOf(d) in CARRY_RANK);
-    return { name: p.name, display: p.display || p.name, color: colors[p.name], tracking: p.tracking || {}, devices: devs, carried: carried.length ? carried : devs.filter((d) => d.last) };
+    return { name: p.name, display: p.display || p.name, color: colors[p.name], tz: p.tz || null, tracking: p.tracking || {}, devices: devs, carried: carried.length ? carried : devs.filter((d) => d.last) };
   });
   S.personByName = Object.fromEntries(S.people.map((p) => [p.name, p]));
   S.items = S.devices.filter((d) => !d.owner && d.source !== "photos");
@@ -526,7 +526,31 @@ scrub.addEventListener("input", () => {
 });
 
 /* ---------------- banner: live vs viewing the past ---------------- */
+/* Full date and time of a moment, in the viewer's zone or another IANA zone. */
+const fmtFullCache = {};
+function fullTime(ts, tz) {
+  const k = tz || "";
+  fmtFullCache[k] ||= new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", ...(tz ? { timeZone: tz } : {}) });
+  return fmtFullCache[k].format(new Date(ts * 1000));
+}
+const myZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const zoneCity = (tz) => (tz || "").split("/").pop().replace(/_/g, " ");
+/* The zone(s) of the people being looked at, when different from the viewer's: the locked one, or
+   everyone visible if they share one zone. */
+function otherZone() {
+  const locked = S.lock && S.lock.kind === "p" ? S.personByName[S.lock.name] : null;
+  const ppl = locked ? [locked] : S.people.filter(personOn);
+  const zones = [...new Set(ppl.map((p) => p.tz).filter(Boolean))];
+  return zones.length === 1 && zones[0] !== myZone ? zones[0] : null;
+}
+function updateNow() {
+  const el = $("#tNow"); if (!el || !S.t) return;
+  const live = S.follow && !S.playing, tz2 = otherZone();
+  el.innerHTML = `${live ? '<span class="live">Now</span>' : ""}${esc(fullTime(S.t))}`
+    + (tz2 ? `<span class="tz2">${esc(fullTime(S.t, tz2))} ${esc(zoneCity(tz2))}</span>` : "");
+}
 function updateBanner() {
+  updateNow();
   const b = $("#viewBanner");
   if (S.follow && !S.playing) {
     // stale = the page itself hasn't managed to refresh (asleep, offline, server down): say so
@@ -764,10 +788,13 @@ $("#laneTrack").addEventListener("mousemove", (e) => {
   if (!R || y < LANE_TOP) { tip.classList.add("hidden"); return; }
   const t = S.start + (x / tr.width) * (S.end - S.start);
   const r = R.runs.find((q) => q.t0 <= t && t <= q.t1);
-  tip.innerHTML = `<b>${esc(firstName(R.display))}</b> ${r ? `${runLabel(r.state)}, ${clock(r.t0, r.t1)} to ${clock(r.t1, r.t1)}` : `no fixes around ${clock(t)}`}`;
-  tip.style.left = Math.max(60, Math.min(tr.width - 60, x)) + "px"; tip.classList.remove("hidden");
+  const pz = (S.personByName[R.person] || {}).tz, other = pz && pz !== myZone;
+  tip.innerHTML = `<span class="tip-time">${esc(fullTime(t))}${other ? ` · ${esc(fullTime(t, pz))} ${esc(zoneCity(pz))}` : ""}</span>`
+    + `<b>${esc(firstName(R.display))}</b> ${r ? `${runLabel(r.state)}, ${clock(r.t0, r.t1)} to ${clock(r.t1, r.t1)}` : "no fixes here"}`;
+  tip.style.left = Math.max(110, Math.min(tr.width - 110, x)) + "px"; tip.classList.remove("hidden");
+  const hv = $("#laneHover"); hv.style.left = x + "px"; hv.classList.remove("hidden");
 });
-$("#laneTrack").addEventListener("mouseleave", () => $("#laneTip").classList.add("hidden"));
+$("#laneTrack").addEventListener("mouseleave", () => { $("#laneTip").classList.add("hidden"); $("#laneHover").classList.add("hidden"); });
 // Clicking (or releasing a drag) on a lane centres the map on that person at that moment, using the
 // device the marker uses then (the one actually with them).
 let laneGrab = null;

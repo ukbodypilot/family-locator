@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "19"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "21"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -69,7 +69,8 @@ DEFAULTS: dict = {
     "road_min_m": 200.0,          # road pieces shorter than this fold into their neighbours
     # trains
     "rail_near_m": 30.0, "rail_frac": 0.75, "station_near_m": 250.0,
-    "rail_fit_max_acc_m": 150.0,  # fixes rougher than this don't pull the train route about
+    "rail_fit_max_acc_m": 150.0,
+    "train_stop_max_s": 480,      # a stop at a station this short between two rides on one line = the train's stop  # fixes rougher than this don't pull the train route about
     # labels
     "poi_search_m": 150.0, "addr_search_m": 60.0,
     # other
@@ -766,6 +767,16 @@ def split_modes(pts: list[dict], P: dict) -> list[dict]:
     raw_v = [d / dt * KMH for _, _, d, dt in legs]
     for k, (a, b, d, dt) in enumerate(legs):
         if dt > P["gap_s"]:
+            # only rough fixes in between (cell towers on a fast train, a tunnel-ridden line): if they
+            # cover the time without a real hole, they still say how fast it went
+            rough = [p for p in pts if a["ts"] < p["ts"] < b["ts"]]
+            chain = [a] + rough + [b]
+            if rough and max(q["ts"] - p["ts"] for p, q in zip(chain, chain[1:])) <= P["gap_s"]:
+                v = sum(_d(p, q) for p, q in zip(chain, chain[1:])) / dt * KMH
+                v = min(v, d / dt * KMH * 1.5)          # rough fixes zigzag: don't let them inflate it
+                raw_v[k] = d / dt * KMH
+                cls.append("vehicle" if v >= P["car_min_kmh"] else "walk" if v <= P["walk_max_kmh"] else "slow")
+                continue
             cls.append("gap")
             continue
         win = [raw_v[j] for j in range(max(0, k - 1), min(len(legs), k + 2)) if legs[j][3] <= P["gap_s"]]
@@ -1081,7 +1092,8 @@ def _speeds(pts):
 
 def robust_max_kmh(pts) -> float:
     """Top speed that one bad fix can't fake: 90th percentile of legs at least 30 s long."""
-    v = sorted(d / dt * KMH for _, _, d, dt in _legs([p for p in pts if not p["rough"]] or pts) if dt >= 30)
+    v = sorted(d / dt * KMH for _, _, d, dt in _legs([p for p in pts if not p["rough"]] or pts)
+               if dt >= 30 and d / dt * KMH <= 360)      # faster than any train: a GPS jump
     if not v:
         return 0.0
     return v[min(len(v) - 1, int(0.9 * len(v)))]
@@ -1160,21 +1172,27 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
     use = [p for p in pts if _acc(p) <= P["rail_fit_max_acc_m"]] or pts
     if len(use) < 2:
         return {"error": "too few usable fixes"}
-    la0, la1 = min(p["lat"] for p in use), max(p["lat"] for p in use)
-    lo0, lo1 = min(p["lon"] for p in use), max(p["lon"] for p in use)
-    # the line can swing well outside the box of sparse fixes (Kyoto-Nagoya goes north via
-    # Sekigahara): pad by a share of the trip's size, at least 600 m, at most ~9 km
-    pad = min(0.08, max(0.006, 0.12 * max(la1 - la0, lo1 - lo0)))
-    pad_la, pad_lo = pad, pad / max(0.2, math.cos(math.radians((la0 + la1) / 2)))
-    segs = []
-    for c in _osm():
-        try:
-            segs += [dict(r) for r in c.execute(
-                "SELECT t.lat1,t.lon1,t.lat2,t.lon2,t.lines FROM rail t JOIN rail_idx i ON t.id=i.id "
-                "WHERE i.lat1>=? AND i.lat0<=? AND i.lon1>=? AND i.lon0<=?",
-                (la0 - pad_la, la1 + pad_la, lo0 - pad_lo, lo1 + pad_lo))]
-        except sqlite3.Error:
-            continue
+    # the corridor: a box around each pair of consecutive fixes, padded by 15% of their
+    # separation (+600 m), so the line may swing away between sparse fixes (Kyoto-Nagoya runs north
+    # via Sekigahara) without loading every track in the cities along the way
+    seen_ids, segs = set(), []
+    for ci, c in enumerate(_osm()):
+        for p_, q_ in zip(use, use[1:]):
+            sep = haversine_m(p_["lat"], p_["lon"], q_["lat"], q_["lon"])
+            pad = (0.15 * sep + 600) / 111_320
+            la0, la1 = min(p_["lat"], q_["lat"]) - pad, max(p_["lat"], q_["lat"]) + pad
+            plo = pad / max(0.2, math.cos(math.radians(p_["lat"])))
+            lo0, lo1 = min(p_["lon"], q_["lon"]) - plo, max(p_["lon"], q_["lon"]) + plo
+            try:
+                rows = c.execute("SELECT t.id,t.lat1,t.lon1,t.lat2,t.lon2,t.lines FROM rail t JOIN rail_idx i ON "
+                                 "t.id=i.id WHERE i.lat1>=? AND i.lat0<=? AND i.lon1>=? AND i.lon0<=?",
+                                 (la0, la1, lo0, lo1)).fetchall()
+            except sqlite3.Error:
+                break
+            for r in rows:
+                if (ci, r["id"]) not in seen_ids:
+                    seen_ids.add((ci, r["id"]))
+                    segs.append(dict(r))
     if not segs:
         return {"error": "no railway in the map data here"}
     key = lambda la, lo: (round(la, 6), round(lo, 6))
@@ -1226,10 +1244,11 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
                     stack.append(y)
 
     def candidates(p, line_only=False, k=12):
-        """Nearest track nodes to a fix, best first: [(score, node)]."""
+        """Nearest track nodes to a fix, best first: [(score, node)]. Looks only at segments near the
+        fix (R-tree), not the whole corridor."""
         out = []
         lim = max(P["rail_near_m"], _acc(p)) + (400 if line_only else 60)
-        for sg in segs:
+        for sg in _near("rail", p["lat"], p["lon"], lim):
             if line_only and line and not on_line(sg):
                 continue
             d = _seg_dist_m(p["lat"], p["lon"], sg["lat1"], sg["lon1"], sg["lat2"], sg["lon2"])
@@ -1314,13 +1333,20 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
     good = [p for p in use if _acc(p) <= 60]
 
     def far_fix(path, i0, i1):
-        """The good fix in this piece's own time span furthest from its route, if > 400 m."""
+        """The good fix in this piece's own time span furthest from its route, if > 400 m. Route
+        points are bucketed on a ~500 m grid, so each fix is measured only against nearby ones."""
+        g5 = 0.005
+        grid: dict = {}
+        for n in path:
+            grid.setdefault((int(n[0] / g5), int(n[1] / g5)), []).append(n)
         worst = None
         for i in range(i0 + 1, i1):
             p = good[i]
-            d = min(haversine_m(p["lat"], p["lon"], *n) for n in path[::3] or path)
+            bx, by = int(p["lat"] / g5), int(p["lon"] / g5)
+            near = [n for dx in (-1, 0, 1) for dy in (-1, 0, 1) for n in grid.get((bx + dx, by + dy), ())]
+            d = min((haversine_m(p["lat"], p["lon"], *n) for n in near), default=1e9)
             if d > 400 and (worst is None or d > worst[0]):
-                worst = (d, i)
+                worst = (min(d, 5000), i)
         return worst
 
     def best_waypoint(x, y, fix):
@@ -1649,6 +1675,7 @@ def build(device_id: str, t0: float, t1: float, params: dict | None = None, *, o
         s["still_there"] = s is segments[-1] and newest is not None and s["end"] >= newest - 1
         s["centroid"] = [round(s.pop("lat"), 6), round(s.pop("lon"), 6)]
     segments = _merge_same_place(segments, P)
+    segments = _join_train_rides(segments, P, matcher, include_route)
     # where each move starts and ends: the stop's centre (the phone's parked position), so the drawn
     # route meets the stop marker. Kept apart from the matched geometry, which stays as matched.
     for k, s in enumerate(segments):
@@ -1665,6 +1692,112 @@ def build(device_id: str, t0: float, t1: float, params: dict | None = None, *, o
     res = _result(device_id, dev, owner, t0, t1, P, segments, raw, pts, dropped, fused, ovs, matcher)
     res["summary"] = narrate(res)
     return res
+
+
+def _join_train_rides(segs: list[dict], P: dict, matcher=None, include_route=True) -> list[dict]:
+    """A train ride is not split by the train's own stops. Between two train legs on the same line,
+    whatever lies in between is folded into one ride when it is only the stop at a station (a short
+    stop or a few minutes' walking pace on the platform/in the carriage, up to train_stop_max_s) or a
+    hole in the fixes that only that train could have covered (implied speed >= 100 km/h). The joined
+    ride is fitted to the railway again in one piece."""
+    def line_of(leg):
+        return ((leg.get("train") or {}).get("line") or "").split(" (")[0]
+    # flatten: legs and stops in time order
+    items = []
+    for sg in segs:
+        if sg["type"] == "move":
+            items += [("leg", l, sg) for l in sg.get("legs", [])]
+        else:
+            items.append(("stop", sg, None))
+    changed = True
+    while changed:
+        changed = False
+        for i, (kind, a, _) in enumerate(items):
+            if kind != "leg" or a["mode"] != "train" or not line_of(a):
+                continue
+            j = i + 1
+            while j < len(items) and not (items[j][0] == "leg" and items[j][1]["mode"] == "train"):
+                j += 1
+            if j >= len(items) or line_of(items[j][1]) != line_of(a):
+                continue
+            b = items[j][1]
+            mid = items[i + 1:j]
+            between = b["start"] - a["end"]
+            mid_ok = all(m[0] == "stop" or m[1]["mode"] in ("walk", "unknown") for m in mid)
+            station_stop = between <= P["train_stop_max_s"]
+            hole = [m for m in mid if m[0] == "leg" and m[1]["mode"] == "unknown"]
+            gap_dist = haversine_m(a["raw"][-1][1], a["raw"][-1][2], b["raw"][0][1], b["raw"][0][2]) \
+                if a.get("raw") and b.get("raw") else 0
+            fast_hole = hole and between > 0 and gap_dist / between * KMH >= 100
+            if not mid_ok or not (station_stop or fast_hole):
+                continue
+            stations = [x["name"] for x in (_nearest_station(*m[1]["centroid"], 2 * P["station_near_m"])
+                                            for m in mid if m[0] == "stop") if x]
+            raw = (a.get("raw") or []) + [r for m in mid if m[0] == "leg" for r in (m[1].get("raw") or [])] + \
+                (b.get("raw") or [])
+            merged = dict(a)
+            merged.update(end=b["end"], points=a["points"] + b["points"] + sum(m[1]["points"] for m in mid))
+            tr = dict(a.get("train") or {})
+            tr["to_station"] = (b.get("train") or {}).get("to_station")
+            tr["stations_stopped"] = list(dict.fromkeys((tr.get("stations_stopped") or []) + stations +
+                                                        ((b.get("train") or {}).get("stations_stopped") or [])))
+            merged["train"] = tr
+            merged["reasons"] = (a.get("reasons") or []) + [
+                "joined across the train's stop" if station_stop and not fast_hole else
+                f"joined across {between / 60:.0f} min without good fixes: {gap_dist / between * KMH:.0f} km/h, "
+                "only this train"]
+            if fast_hole:
+                merged["confidence"] = "medium"
+            merged["raw"] = raw
+            merged["connect_to"] = b.get("connect_to")
+            # refit the whole ride to the railway
+            pts = [{"ts": r[0], "lat": r[1], "lon": r[2], "acc": r[3], "kind": r[4], "rough": (r[3] or 50) > P["rough_acc_m"]}
+                   for r in raw]
+            rf = rail_fit(pts, tr.get("line"), P) if P["match"] else {"error": "matching off"}
+            if not rf.get("error"):
+                merged.update(distance_m=rf["distance_m"], distance_method="along_railway",
+                              route_confidence=rf["confidence"],
+                              route_quality={k: rf[k] for k in ("gaps", "gap_share", "fixes_used", "fixes_total", "waypoints")})
+                if include_route:
+                    merged["geometry"] = rf["geometry"]
+            else:
+                merged["distance_m"] = a["distance_m"] + b["distance_m"] + round(gap_dist)
+                merged["geometry"] = (a.get("geometry") or []) + (b.get("geometry") or [])
+            merged["distance_mi"] = round(merged["distance_m"] / MI, 2)
+            dur = merged["end"] - merged["start"]
+            merged["avg_kmh"] = round(merged["distance_m"] / dur * KMH, 1) if dur > 0 else None
+            merged["max_kmh"] = max(a.get("max_kmh") or 0, b.get("max_kmh") or 0) or None
+            items = items[:i] + [("leg", merged, items[i][2])] + items[j + 1:]
+            changed = True
+            break
+    # rebuild segments: runs of legs become moves, stops stay
+    out: list[dict] = []
+    for kind, x, parent in items:
+        if kind == "stop":
+            out.append(x)
+            continue
+        if out and out[-1]["type"] == "move" and out[-1].get("_rebuilt"):
+            out[-1]["legs"].append(x)
+        else:
+            mv = {k: v for k, v in parent.items() if k not in ("legs",)}
+            mv["legs"], mv["_rebuilt"] = [x], True
+            out.append(mv)
+    for mv in out:
+        if mv.pop("_rebuilt", None):
+            L = mv["legs"]
+            mv["start"], mv["end"] = L[0]["start"], L[-1]["end"]
+            mv["points"] = sum(l["points"] for l in L)
+            mv["distance_m"] = sum(l["distance_m"] for l in L)
+            mv["distance_mi"] = round(mv["distance_m"] / MI, 2)
+            mv["modes"] = [l["mode"] for l in L]
+            main = max(L, key=lambda l: l["end"] - l["start"])["mode"]
+            mv["mode"] = main if len(set(mv["modes"])) == 1 else "mixed"
+            mv["max_kmh"] = max((l.get("max_kmh") or 0 for l in L), default=None) or None
+            dur = mv["end"] - mv["start"]
+            mv["avg_kmh"] = round(mv["distance_m"] / dur * KMH, 1) if dur > 0 else None
+            confs = [l["confidence"] for l in L]
+            mv["confidence"] = "low" if "low" in confs else "medium" if "medium" in confs else "high"
+    return out
 
 
 def _merge_same_place(segs: list[dict], P: dict) -> list[dict]:

@@ -653,8 +653,23 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
                 continue
             out.append({"name": o, "display": names.get(o) or o,
                         "color": colors.get(o) or PERSON_PALETTE[i % len(PERSON_PALETTE)],
+                        "tz": _person_zone(o),
                         "tracking": None if v else icloud.tracker.status(o, time.time())})
         return out
+
+    _zone_cache: dict = {}
+
+    def _person_zone(owner: str) -> str | None:
+        """IANA zone of where the person was last seen (the page shows their local time beside
+        the viewer's). Cached for 10 minutes; None without timezonefinder."""
+        hit = _zone_cache.get(owner)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        r = db.q1("SELECT p.lat, p.lon FROM points p JOIN devices d ON d.id=p.device_id WHERE d.owner=? "
+                  "AND d.source!='photos' AND (p.acc IS NULL OR p.acc<=1000) ORDER BY p.ts DESC LIMIT 1", (owner,))
+        z = timeline._zone_at(r["lat"], r["lon"]) if r else None
+        _zone_cache[owner] = (time.time(), str(z) if z else None)
+        return _zone_cache[owner][1]
 
     @app.patch("/api/people/{name}")
     def patch_person(name: str, body: dict = Body(...)):

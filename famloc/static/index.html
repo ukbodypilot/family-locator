@@ -276,6 +276,7 @@
         <button class="btn small" id="tApply">Show range</button>
       </div>
       <div class="tb-spacer"></div>
+      <div class="tb-now" id="tNow" role="status" aria-live="off" title="The moment the map is showing"></div>
       <button class="icon-btn sm" id="tPrev" title="Earlier" aria-label="Earlier"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
       <button class="icon-btn sm" id="tNext" title="Later" aria-label="Later"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       <button class="icon-btn play" id="playBtn" title="Play" aria-label="Play">
@@ -310,6 +311,7 @@
         <canvas id="laneCanvas"></canvas>
         <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Time position">
         <div id="laneTip" class="lane-tip hidden"></div>
+        <div id="laneHover" class="lane-hover hidden" aria-hidden="true"></div>
       </div>
     </div>
     <div class="lane-legend" id="laneLegend"></div>

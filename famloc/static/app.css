@@ -331,3 +331,12 @@ label.tb-slider { display: inline-flex; flex-direction: row; align-items: center
 
 /* heatmap at half opacity so the map and tracks show through */
 .leaflet-heatmap-layer { opacity: 0.5; }
+
+/* the moment on show, always visible in the timebar; the people's own local time under it */
+.tb-now { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; line-height: 1.15; padding: 0 10px; white-space: nowrap; text-align: right; }
+.tb-now .tz2 { display: block; font-weight: 400; font-size: 12px; opacity: .75; }
+.tb-now .live { color: var(--accent, #e08e0b); font-weight: 700; margin-right: 4px; }
+/* hovering the lanes: a line under the cursor, and the full date/time in the tip */
+.lane-hover { position: absolute; top: 0; bottom: 0; width: 1px; background: currentColor; opacity: .55; pointer-events: none; z-index: 4; }
+.lane-tip .tip-time { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 820px) { .tb-now { font-size: 12px; padding: 0 4px; } .tb-now .tz2 { font-size: 11px; } }
