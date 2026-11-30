@@ -1270,6 +1270,13 @@ def _notable(segments: list[dict], owner: str | None, device_id: str) -> None:
         last = db.q1("SELECT ts, lat, lon FROM points WHERE device_id=? ORDER BY ts DESC LIMIT 1", (d["id"],))
         if not last:
             continue
+        # Find My reports AirPods (and other accessories) AT THE PAIRED PHONE: identical fixes, same
+        # timestamps, even when they were left at home. Such a device says nothing on its own.
+        mirror = db.q1("SELECT COUNT(*) n, SUM(EXISTS(SELECT 1 FROM points q WHERE q.device_id=? AND q.ts=p.ts "
+                       "AND q.lat=p.lat AND q.lon=p.lon)) same FROM points p WHERE p.device_id=? AND p.ts BETWEEN ? AND ?",
+                       (device_id, d["id"], t0, last["ts"]))
+        if mirror and mirror["n"] and (mirror["same"] or 0) >= 0.8 * mirror["n"]:
+            continue
         # only a device that went somewhere with them: one left at home all day is not news
         far = db.q1("SELECT MAX(ABS(lat-?)+ABS(lon-?)) m FROM points WHERE device_id=? AND ts BETWEEN ? AND ?",
                     (last["lat"], last["lon"], d["id"], t0, last["ts"]))

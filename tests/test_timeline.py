@@ -244,6 +244,17 @@ def test_resolve_person_prefers_phone():
     assert dev == "icloud:rp-phone" and owner == "Res Person" and others == ["icloud:rp-pad"]
 
 
+def test_accessory_mirroring_the_phone_is_not_notable():
+    a, b = _day("icloud:mir", short_stop_min=6)
+    db.upsert_device("icloud:mir-pods", "icloud", "Pods", owner="Owner icloud:mir", device_class="Accessory")
+    # Find My reports the pods at the phone: copy the phone's fixes up to the short stop
+    stop_end = T0 + 30 * 60 + 5 * 60 + 6 * 60
+    for r in db.q("SELECT ts,lat,lon,acc FROM points WHERE device_id='icloud:mir' AND ts<=?", (stop_end,)):
+        db.add_point("icloud:mir-pods", r["ts"], r["lat"], r["lon"], acc=r["acc"])
+    res = tl.build("icloud:mir", a, b, owner="Owner icloud:mir")
+    assert not any(s.get("notable") for s in res["segments"])
+
+
 def test_cardinal_rules():
     assert tl._cardinal("CA-73", 33.6, -117.8, 33.7, -117.9) == "N"
     assert tl._cardinal("I-10", 34, -118, 34, -117) == "E"
