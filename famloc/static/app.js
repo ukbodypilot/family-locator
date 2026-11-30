@@ -504,6 +504,35 @@ $("#tApply").onclick = () => {
 const shift = (dir) => { const span = S.end - S.start; customRange(S.start + dir * span, S.end + dir * span); };
 $("#tPrev").onclick = () => shift(-1);
 $("#tNext").onclick = () => shift(1);
+/* Wheel over the timeline zooms the time range around the moment under the cursor, like the map
+   zooms around the pointer; a sideways (trackpad) scroll pans it. The lanes and map redraw at once
+   from the fixes already loaded, and the new range is fetched once the wheel stops. */
+let wheelTimer = null;
+$("#laneTrack").addEventListener("wheel", (e) => {
+  if (e.ctrlKey) return;                                  // browser zoom / pinch: leave alone
+  e.preventDefault();
+  const tr = $("#laneTrack").getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (e.clientX - tr.left) / tr.width));
+  const span = S.end - S.start, n = now();
+  let a, b;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {          // pan
+    const dtp = (e.deltaX / tr.width) * span;
+    a = S.start + dtp; b = S.end + dtp;
+  } else {                                                // zoom around the cursor
+    const tc = S.start + f * span;
+    const step = Math.min(Math.abs(e.deltaY), 150) * (e.deltaMode === 1 ? 33 : 1);
+    const ns = Math.min(Math.max(span * Math.exp(Math.sign(e.deltaY) * step / 400), 10 * 60), 5 * 365 * D);
+    a = tc - f * ns; b = a + ns;
+  }
+  if (b > n) { a -= b - n; b = n; }                       // not into the future
+  if (b - a < 10 * 60) return;
+  stopPlay(); S.preset = "custom"; markPresets(); S.follow = false;
+  const keep = S.t;
+  S.start = a; S.end = b; S.t = Math.min(b, Math.max(a, keep));
+  computeRuns(); drawLanes(); syncSliders(); render(true);
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => loadPoints(), 400);
+}, { passive: false });
 /* Phone: the timeline folds down to one row (range + play) so the map gets the screen.
    Only the phone CSS reads .folded; desktop always shows everything. */
 function setTbFold(f) {
@@ -775,6 +804,7 @@ function drawLanes() {
   if (used.has("move")) leg.push('<span><i style="background:linear-gradient(90deg,#c8385a,#1f78b4,#e08e0b)"></i>Moving (person\'s colour)</span>');
   if (used.has("else")) leg.push(`<span><i style="background:${elseCol};opacity:.35"></i>Elsewhere</span>`);
   leg.push("<span>Blank: no data</span>");
+  if (!isPhone()) leg.push('<span class="muted">Scroll on the timeline to zoom in or out</span>');
   $("#laneLegend").innerHTML = leg.join("");
 }
 $("#laneNames").addEventListener("click", (e) => {

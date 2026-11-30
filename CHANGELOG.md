@@ -4,6 +4,10 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Scroll on the timeline to zoom the time range** around the moment under the cursor (10 minutes to
+  5 years), like the map; a sideways trackpad scroll pans it. Lanes and map redraw at once from the
+  fixes already loaded; the new range is fetched when the wheel stops. Page only.
+
 - **Long timelines are fast**: a window over a day and a half is put together from whole local days
   (in the person's time zone), each stored on its own, so a two-week map reuses every finished day and
   only works out today (0.1-0.3 s warm instead of minutes for a trip full of trains). Stops across
