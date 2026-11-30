@@ -4,6 +4,10 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- The timeline layer now shows the same stretch of time as the tracks: from the start of the Trail up
+  to the moment on show (it drew the whole range, so with a short trail a drive from yesterday stayed on
+  the map). It redraws as you scrub or play, without asking the server again. Page only.
+
 - Fix: switching range while the timeline layer was still loading (Live, then 6h) left the previous
   range's routes drawn on the new one. Each request now belongs to one range; answers for a range the
   page has left are dropped and the new range is asked for. Page only.

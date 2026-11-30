@@ -655,6 +655,7 @@ async function loadTimelineLayer() {
   if (S.end - S.start > TL_MAX_S) { L_tl.clearLayers(); L_tlraw.clearLayers(); toast("The timeline covers up to 31 days: choose a shorter range.", 4000); return; }
   tlBusy = true; tlLast = now();
   const seq = ++tlSeq, a = S.start, b = S.end;
+  tlRes = []; tlKey = "";
   L_tl.clearLayers(); L_tlraw.clearLayers();          // never leave another range's routes on show
   try {
     const ppl = S.people.filter(personOn).filter((p) => p.carried.length);
@@ -662,19 +663,33 @@ async function loadTimelineLayer() {
       .then((r) => [p, r]).catch((e) => [p, { error: e.message }])));
     const stale = seq !== tlSeq || Math.abs(S.start - a) > 120 || Math.abs(S.end - b) > 120;
     if (!stale) {
-      L_tl.clearLayers(); L_tlraw.clearLayers();
-      for (const [p, r] of res) if (!r.error) drawTimeline(p, r);
+      tlRes = res.filter(([, r]) => !r.error);
+      tlKey = "";
+      redrawTimeline();
     } else tlAgain = true;
   } finally {
     tlBusy = false;
     if (tlAgain) { tlAgain = false; loadTimelineLayer(); }
   }
 }
-function drawTimeline(p, r) {
+/* The layer shows the same stretch of time as the tracks: from the start of the trail up to the
+   moment on show (the whole range at the far right of the Trail slider). It redraws from the last
+   answers as the time or trail moves, without asking the server again. */
+var tlRes = [], tlKey = "";   // var: render() may run before this line during load
+function tlWindow() { const tr = trailSec(); return [tr ? Math.max(S.start, S.t - tr) : S.start, S.t]; }
+function redrawTimeline() {
+  const [a, b] = tlWindow(), key = `${Math.round(a / 30)}|${Math.round(b / 30)}|${tlRes.length}`;
+  if (key === tlKey) return;
+  tlKey = key;
+  L_tl.clearLayers(); L_tlraw.clearLayers();
+  for (const [p, r] of tlRes) drawTimeline(p, r, a, b);
+}
+function drawTimeline(p, r, wa = -Infinity, wb = Infinity) {
   const today = new Date().toDateString();
   const hm = (ts) => { const d = new Date(ts * 1000); return (d.toDateString() === today ? "" : d.toLocaleDateString([], { weekday: "short" }) + " ") + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
   const conf = (c) => (c && c !== "high" ? ` <span class="muted">(${esc(c)} confidence)</span>` : "");
   for (const s of r.segments) {
+    if (s.end < wa || s.start > wb) continue;            // outside the trail .. now window
     if (s.type === "stop") {
       const pl = s.place || {};
       const html = `<b>${esc(pl.name)}</b>${conf(pl.confidence)}<br>${esc(p.display)}: ${hm(s.start)}–${hm(s.end)} (${dur(s.duration_s / 60)})${conf(s.confidence)}`
@@ -687,6 +702,7 @@ function drawTimeline(p, r) {
       continue;
     }
     for (const l of s.legs || []) {
+      if (l.end < wa || l.start > wb) continue;
       const matched = l.geometry && l.geometry.length > 1;
       const line = (matched ? l.geometry : (l.raw || []).map((x) => [x[1], x[2]])).slice();
       if (l.connect_from) line.unshift(l.connect_from);   // join the route to the stops it runs between
@@ -944,6 +960,7 @@ function render(full = false) {
   scrub.setAttribute("aria-valuetext", dt(S.t));
   updateBanner();
   const trail = trailSec(), from = trail ? Math.max(S.start, S.t - trail) : S.start, trackAcc = confAcc();
+  if (tlRes && tlRes.length) redrawTimeline();
   L_tracks.clearLayers(); L_people.clearLayers(); L_acc.clearLayers(); L_points.clearLayers(); L_devices.clearLayers();
   const heat = [], wantDots = map.hasLayer(L_points), wantHeat = map.hasLayer(L_heat), wantDevs = map.hasLayer(L_devices);
 
