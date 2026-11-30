@@ -4,6 +4,9 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.1.0] -- 2026-11-30
+
+
 - **The moment on show is always in the timebar**: date and time ("Now" when live), and under it the
   local time of the people on the map when they are in another time zone (from `/api/people` `tz`).
   Hovering the timeline lanes shows a line under the cursor and the full date/time it points at (both
