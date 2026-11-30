@@ -1630,8 +1630,11 @@ def _store(device_id, t0, t1, ph, inputs, vers, res) -> None:
     c = db.conn()
     with c:
         if live:
-            old = [r["id"] for r in db.q("SELECT id FROM timeline_runs WHERE device_id=? AND params_hash=? AND live=1",
-                                         (device_id, ph))]
+            # only the same kind of window (similar length): a 9-day run must not wipe today's
+            span = t1 - t0
+            old = [r["id"] for r in db.q("SELECT id, t0, t1 FROM timeline_runs WHERE device_id=? AND params_hash=? "
+                                         "AND live=1", (device_id, ph))
+                   if abs((r["t1"] - r["t0"]) - span) <= 0.1 * span + 600]
             for rid in old:
                 c.execute("DELETE FROM timeline_run_matches WHERE run_id=?", (rid,))
                 c.execute("DELETE FROM timeline_runs WHERE id=?", (rid,))

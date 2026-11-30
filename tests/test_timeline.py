@@ -129,6 +129,8 @@ def test_live_runs_replace_each_other():
     tl.run(dev, now - 7100, now + 1)
     rows = db.q("SELECT live FROM timeline_runs WHERE device_id=?", (dev,))
     assert rows == [{"live": 1}]
+    tl.run(dev, now - 9 * 86400, now + 2)          # a much longer live window is kept beside it
+    assert len(db.q("SELECT id FROM timeline_runs WHERE device_id=?", (dev,))) == 2
 
 
 def test_collapse_roads_names_distances_and_direction():
