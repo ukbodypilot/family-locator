@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "10"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "11"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -1538,9 +1538,16 @@ def narrate(res: dict) -> str:
     who = res.get("person") or res.get("device") or res["device_id"]
     segs = res["segments"]
     tzname = res.get("timezone")
-    out = [f"{who}, {_dt(res['t0']):%a %d %b %H:%M}–{_dt(res['t1']):%H:%M}"
+    a, b = _dt(res["t0"]), _dt(res["t1"])
+    multi = a.date() != b.date() and res["t1"] - res["t0"] > 86400
+    out = [f"{who}, {a:%a %d %b %H:%M}–" + (f"{b:%a %d %b %H:%M}" if multi else f"{b:%H:%M}")
            + (f" ({tzname} time)" if tzname and tzname != _server_zone() else "") + ":"]
+    day = None
     for s in segs:
+        d = _dt(max(s["start"], res["t0"])).date()
+        if multi and d != day:          # a day marker whenever the date changes
+            out.append(f"— {_dt(max(s['start'], res['t0'])):%a %d %b}:")
+            day = d
         if s["type"] == "stop":
             place = _place_text(s["place"])
             if s.get("started_before_window") and s.get("still_there"):
