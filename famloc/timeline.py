@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "2"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "5"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -50,7 +50,9 @@ DEFAULTS: dict = {
     "stop_radius_base_m": 35.0,   # fixes within base + factor x accuracy of the centre = same stop
     "stop_radius_acc_factor": 1.0,
     "stop_radius_max_m": 200.0,
-    "merge_stop_m": 150.0,        # stops this close, split by a short wander/jitter, are one stop
+    "merge_stop_m": 80.0,         # stops this close, split by GPS jitter, are one stop (150 m joined
+                                  # two shops in one plaza); same saved place / same business joins later
+    "potter_m": 80.0,             # slow fixes this close before/after a stop belong to it (walk to the car)
     "merge_stop_gap_s": 600,
     "hidden_stop_min_s": 240,     # unexplained time between two moving fixes = possible stop
     # moves
@@ -482,7 +484,7 @@ def detect_stops(pts: list[dict], P: dict, ovs: list[dict] | None = None) -> lis
         def slow_near(k, nb):
             p, q = pts[k], pts[nb]
             v = _d(p, q) / max(1.0, abs(p["ts"] - q["ts"])) * KMH
-            return (not p["rough"] and _d(c, p) <= P["merge_stop_m"] and v <= P["walk_max_kmh"]
+            return (not p["rough"] and _d(c, p) <= P["potter_m"] and v <= P["walk_max_kmh"]
                     and abs(p["ts"] - q["ts"]) <= P["merge_stop_gap_s"])
         k = members[-1] + 1
         while k < n and slow_near(k, k - 1):
@@ -548,9 +550,10 @@ def _fences(viewer_id: int | None) -> list[dict]:
 
 
 def label_place(lat: float, lon: float, acc: float, fences: list[dict], P: dict,
-                matcher: Matcher | None = None) -> dict:
-    """Saved place first, then the nearest named business/place in the OSM extract, then a street
-    address. The answer says which method made it and how sure it is."""
+                matcher: Matcher | None = None, stop_s: float = 0) -> dict:
+    """Saved place first, then the most likely named business (OpenStreetMap and Overture Maps
+    together, freshest and most confident first), then a street address. The answer says which
+    method made it, which sources agree, and how sure it is."""
     inside = [(haversine_m(lat, lon, g["lat"], g["lon"]) / g["radius"], g) for g in fences]
     inside = [x for x in inside if x[0] <= 1.0]
     if inside:
@@ -560,31 +563,34 @@ def label_place(lat: float, lon: float, acc: float, fences: list[dict], P: dict,
                 "reasons": [f"inside saved place '{g['name']}' ({r * g['radius']:.0f} m from its centre, "
                             f"radius {g['radius']:.0f} m)"]}
     accept = max(40.0, 2 * acc + 15)
-    cands = []
-    for p in _near("poi", lat, lon, P["poi_search_m"]):
-        d = haversine_m(lat, lon, p["lat"], p["lon"])
-        d_eff = max(0.0, d - 0.8 * (p["size"] or 0))
-        key = p["cat"].split("=")[0]
-        score = d_eff + POI_PENALTY.get(key, 20) + POI_EXTRA_PENALTY.get(p["cat"], 0) + 0.03 * (p["size"] or 0)
-        cands.append({"name": p["name"], "category": p["cat"], "address": p["addr"], "distance_m": round(d),
-                      "inside_area": bool(p["size"]) and d_eff == 0, "_score": score, "_d_eff": d_eff})
-    cands.sort(key=lambda c: c["_score"])
-    out_alts = [{k: v for k, v in c.items() if not k.startswith("_")} for c in cands[1:4]]
+    cands = _place_candidates(lat, lon, P, stop_s)
+    out_alts = [{k: v for k, v in c.items() if not k.startswith("_")} for c in cands[1:6]]
     if cands and cands[0]["_d_eff"] <= accept:
         best = cands[0]
         s = 0.9 if best["_d_eff"] <= max(15, acc) else 0.6
         reasons = [f"{best['name']} is {best['distance_m']} m away" +
                    (" (inside its outline)" if best["inside_area"] else "")]
-        if len(cands) > 1 and cands[1]["_score"] - best["_score"] < 15:
-            s -= 0.3
-            reasons.append(f"{cands[1]['name']} is almost as close")
+        close = [c for c in cands[1:] if c["_score"] - best["_score"] < 15]
+        # units of one building (same street, house numbers within 20): their map pins are only
+        # approximate, so the nearest pin doesn't settle which unit it was
+        for c in cands[1:]:
+            if c not in close and _same_building(best.get("address"), c.get("address")) and c["_pen"] < 30:
+                close.append(c)
+        if close:
+            s = min(s - 0.3, 0.4)    # several units fit: say "X or nearby Y", never a confident name
+            reasons.append("almost as likely: " + ", ".join(f"{c['name']} ({c['distance_m']} m)" for c in close[:3]))
         elif len(cands) > 1 and cands[1]["_d_eff"] <= accept:
             s = min(s, 0.6)
             reasons.append(f"{cands[1]['name']} ({cands[1]['distance_m']} m) is also within the fix accuracy")
-        reasons.append(f"from OpenStreetMap{_osm_age()}: businesses change, so a name can be out of date")
+        reasons += best["_why"]
+        if best.get("_stale"):
+            s = min(s, 0.6)
         addr = best["address"] or _nearest_addr(lat, lon, P)
-        return {"name": best["name"], "category": best["category"], "address": addr, "method": "osm_poi",
-                "confidence": _conf(s), "reasons": reasons, "alternatives": out_alts}
+        res = {"name": best["name"], "category": best["category"], "address": addr, "method": "business",
+               "sources": best["sources"], "confidence": _conf(s), "reasons": reasons, "alternatives": out_alts}
+        if close:
+            res["or_nearby"] = [c["name"] for c in close[:3]]
+        return res
     addr = _nearest_addr(lat, lon, P)
     if addr:
         res = {"name": addr, "method": "address", "confidence": "medium",
@@ -600,8 +606,91 @@ def label_place(lat: float, lon: float, acc: float, fences: list[dict], P: dict,
             "reasons": ["no map data for this spot"]}
 
 
-def _osm_age() -> str:
-    ts = [v.get("osm_timestamp", "")[:10] for v in osm_versions() if v.get("osm_timestamp")]
+def _norm_name(n: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", (n or "").lower()).split(" ")[0] if n else ""
+
+
+_ADDR = re.compile(r"^\s*(\d+)\s+(.+?)(?:,|$)")
+
+
+def _same_building(a: str | None, b: str | None) -> bool:
+    ma, mb = _ADDR.match(a or ""), _ADDR.match(b or "")
+    if not ma or not mb:
+        return False
+    street = lambda m: _abbr(m.group(2).strip()).lower()
+    return street(ma) == street(mb) and abs(int(ma.group(1)) - int(mb.group(1))) <= 20
+
+
+def _overture_penalty(cat: str, stop_s: float) -> float:
+    c = cat.split("=", 1)[-1]
+    pen = 0.0
+    for words, v in ((("parking",), 60), (("atm", "bitcoin"), 40), (("real_estate", "apartment", "residential",
+                     "landmark", "structure", "building", "public_and_government"), 30),
+                     (("travel_service", "transportation"), 20), (("park",), 15)):
+        if any(w in c for w in words):
+            pen = max(pen, v)
+    if stop_s >= 1200 and any(w in c for w in ("gas_station", "fuel", "atm", "convenience", "car_wash")):
+        pen += 15   # nobody spends 20+ minutes at a petrol pump
+    return pen
+
+
+def _place_candidates(lat, lon, P, stop_s: float = 0) -> list[dict]:
+    """Named places near a stop from every source in data/osm/, merged by name, best first.
+    Score = distance beyond the place's outline + category penalties + a freshness penalty: Overture
+    places carry a confidence (a closed or replaced business scores low), and an OSM-only name that
+    Overture, the newer source, doesn't know here is treated as possibly out of date."""
+    raw = _near("poi", lat, lon, P["poi_search_m"])
+    have_overture = any(p.get("src") == "overture" for p in raw)
+    merged: list[dict] = []
+    for p in raw:
+        d = haversine_m(lat, lon, p["lat"], p["lon"])
+        d_eff = max(0.0, d - 0.8 * (p["size"] or 0))
+        src = p.get("src") or "osm"
+        if src == "overture":
+            pen = _overture_penalty(p["cat"], stop_s)
+        else:
+            key = p["cat"].split("=")[0]
+            pen = POI_PENALTY.get(key, 20) + POI_EXTRA_PENALTY.get(p["cat"], 0) + 0.03 * (p["size"] or 0)
+            if stop_s >= 1200 and p["cat"] in ("amenity=fuel", "amenity=atm", "shop=convenience"):
+                pen += 15
+        c = {"name": p["name"], "category": p["cat"], "address": p["addr"], "distance_m": round(d),
+             "inside_area": bool(p["size"]) and d_eff == 0, "sources": [src], "_d_eff": d_eff, "_pen": pen,
+             "_conf": p.get("conf"), "_updated": p.get("updated"), "_lat": p["lat"], "_lon": p["lon"]}
+        twin = next((m for m in merged if _norm_name(m["name"]) == _norm_name(c["name"]) and src not in m["sources"]
+                     and haversine_m(m["_lat"], m["_lon"], c["_lat"], c["_lon"]) <= 80), None)
+        if twin:   # same business in both sources: best geometry, Overture's confidence, both sources
+            twin["sources"].append(src)
+            if c["_d_eff"] < twin["_d_eff"]:
+                twin.update(distance_m=c["distance_m"], _d_eff=c["_d_eff"], inside_area=c["inside_area"])
+            if src == "overture":
+                twin.update(_conf=c["_conf"], _updated=c["_updated"], _pen=min(twin["_pen"], c["_pen"]))
+                twin["address"] = twin["address"] or c["address"]
+            continue
+        merged.append(c)
+    for c in merged:
+        why = []
+        if c["_conf"] is not None:
+            fresh = (1 - c["_conf"]) * 80     # 0.57 vs 0.99 is worth ~35 m: a strip-mall unit or two
+            why.append(f"Overture confidence {c['_conf']:.2f}" + (f", updated {c['_updated']}" if c["_updated"] else ""))
+            if c["_conf"] < 0.7:
+                c["_stale"] = True
+                why.append("low confidence in newer data: may have closed or changed")
+        elif have_overture:
+            fresh = 8                          # Overture doesn't list every shop: a light doubt only
+            c["_stale"] = True
+            why.append(f"only in OpenStreetMap{_osm_age('osm')}, not in the newer Overture data: may be out of date")
+        else:
+            fresh = 0
+            why.append(f"from OpenStreetMap{_osm_age('osm')}: businesses change, so a name can be out of date")
+        c["_score"] = c["_d_eff"] + c["_pen"] + fresh
+        c["_why"] = why
+    merged.sort(key=lambda c: c["_score"])
+    return merged
+
+
+def _osm_age(kind: str = "") -> str:
+    ts = [v.get("osm_timestamp", "")[:10] for v in osm_versions() if v.get("osm_timestamp")
+          and (not kind or (v.get("source") == "overture-places") == (kind == "overture"))]
     return f" as of {min(ts)}" if ts else ""
 
 
@@ -1205,7 +1294,7 @@ def build(device_id: str, t0: float, t1: float, params: dict | None = None, *, o
         if s["type"] != "stop":
             continue
         pts_s = s.pop("_pts")
-        s["place"] = label_place(s["lat"], s["lon"], s["acc_m"], fences, P, matcher)
+        s["place"] = label_place(s["lat"], s["lon"], s["acc_m"], fences, P, matcher, s["end"] - s["start"])
         lab = _ov(ovs, "label", s["start"], s["end"])
         if lab:
             s["place"] = {"name": lab["value"], "method": "set_by_hand", "confidence": "high",
@@ -1244,7 +1333,9 @@ def _merge_same_place(segs: list[dict], P: dict) -> list[dict]:
                 and segs[i + 2]["type"] == "stop"):
             mv, nx = segs[i + 1], segs[i + 2]
             g1, g2 = s["place"].get("geofence_id"), nx["place"].get("geofence_id")
-            same_fence = g1 is not None and g1 == g2 and mv["end"] - mv["start"] <= 1800 and \
+            p1, p2 = s["place"], nx["place"]
+            same_poi = (p1.get("method") == p2.get("method") == "business" and p1["name"] == p2["name"])
+            same_fence = (g1 is not None and g1 == g2 or same_poi) and mv["end"] - mv["start"] <= 1800 and \
                 mv["straight_line_m"] <= 500
             tiny = (mv["distance_m"] < 100 and mv["end"] - mv["start"] <= 1800 and
                     haversine_m(*s["centroid"], *nx["centroid"]) < 100)
@@ -1272,7 +1363,7 @@ def _stop_conf(s, pts, segments) -> tuple[str, list[str]]:
     if wifi >= 2 and s["spread_m"] <= 40:
         score += 0.2
         reasons.append(f"{wifi} tight Wi-Fi fixes: indoors")
-    if s.get("place", {}).get("method") in ("saved_place", "osm_poi") and s["place"]["confidence"] != "low":
+    if s.get("place", {}).get("method") in ("saved_place", "business") and s["place"]["confidence"] != "low":
         score += 0.15
         reasons.append("at a named place")
     if dur < 300 and wifi == 0 and s["points"] <= 3:
@@ -1363,9 +1454,11 @@ def _road_text(roads: list[dict], limit: int = 6) -> str:
 
 def _place_text(p: dict) -> str:
     n = p["name"]
-    if p["method"] == "osm_poi":
+    if p["method"] == "business":
         cat = p.get("category", "").split("=")[-1].replace("_", " ")
         n = f"{n} ({cat}{', ' + p['address'] if p.get('address') else ''})"
+        if p.get("or_nearby"):
+            n += " or nearby " + " / ".join(p["or_nearby"])
     if p["confidence"] == "low":
         n += " (uncertain)"
     return n

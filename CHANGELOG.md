@@ -4,6 +4,14 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Timeline place names from Overture Maps too** (`tools/overture_extract.py`): fresher than
+  OpenStreetMap for businesses, with a confidence per place. Both sources are merged; Overture's
+  confidence decides between a stale and a current name at the same spot; when adjacent units (or units
+  of one building) all fit, the label says "X or nearby Y" at low confidence. Long stops count against
+  petrol stations and ATMs.
+- Timeline stops: "pottering about" and jitter merging now reach 80 m, not 150 m, so two shops in one
+  plaza are two stops; consecutive stops at the same saved place or business still join.
+
 - Timeline routes meet their stops: the matched path is trimmed to where the first and last fixes matched
   (it used to run to the end of the road edge), and each leg carries `connect_from` / `connect_to`, the
   stop centres it runs between, which the map joins on. Stored runs are recomputed (algorithm 2).

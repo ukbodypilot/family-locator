@@ -224,7 +224,7 @@ def test_poi_beats_mall_and_parking_then_address_fallback():
     f = _osm_fixture()
     try:
         lab = tl.label_place(SHOP[0], SHOP[1], 8, [], tl.DEFAULTS)
-        assert lab["method"] == "osm_poi" and lab["name"] == "Chicken Place", lab
+        assert lab["method"] == "business" and lab["name"] == "Chicken Place", lab
         assert {a["name"] for a in lab["alternatives"]} >= {"Big Mall"}
         lab = tl.label_place(HOME[0] + 0.0101, HOME[1], 8, [], tl.DEFAULTS)
         assert lab["method"] == "address" and lab["name"] == "9 Side St"
@@ -232,6 +232,30 @@ def test_poi_beats_mall_and_parking_then_address_fallback():
         assert lab["method"] == "coordinates" and lab["confidence"] == "low"
     finally:
         f.unlink()
+
+
+def test_fresher_overture_name_beats_stale_osm():
+    f = _osm_fixture()
+    o = tl.OSM_DIR / "overture-test.sqlite"
+    c = sqlite3.connect(o)
+    c.executescript("""CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT); INSERT INTO meta VALUES('source','overture-places');
+CREATE TABLE poi(id INTEGER PRIMARY KEY, osm TEXT, name TEXT, cat TEXT, addr TEXT, lat REAL, lon REAL, size REAL,
+                 src TEXT, conf REAL, updated TEXT);
+CREATE VIRTUAL TABLE poi_idx USING rtree(id, lat0, lat1, lon0, lon1);""")
+    # the OSM 'Chicken Place' is still listed but weakly (it closed); a new shop took the unit
+    for i, (name, conf, dlat) in enumerate((("Chicken Place", 0.5, 0.0002), ("Fresh Wings", 0.99, 0.00025)), 1):
+        la = SHOP[0] + dlat
+        c.execute("INSERT INTO poi VALUES(?,?,?,?,?,?,?,?,?,?,?)", (i, "o%d" % i, name, "overture=fast_food_restaurant",
+                                                                  "1 Main St", la, SHOP[1], 0, "overture", conf, "2026-11-01"))
+        c.execute("INSERT INTO poi_idx VALUES(?,?,?,?,?)", (i, la, la, SHOP[1], SHOP[1]))
+    c.commit(); c.close()
+    try:
+        lab = tl.label_place(SHOP[0], SHOP[1], 8, [], tl.DEFAULTS, stop_s=600)
+        assert lab["name"] == "Fresh Wings", lab
+        chicken = next(a for a in lab["alternatives"] if a["name"] == "Chicken Place")
+        assert sorted(chicken["sources"]) == ["osm", "overture"]      # one business, two sources
+    finally:
+        f.unlink(); o.unlink()
 
 
 def test_resolve_person_prefers_phone():

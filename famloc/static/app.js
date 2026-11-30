@@ -613,8 +613,9 @@ function drawTimeline(p, r) {
     if (s.type === "stop") {
       const pl = s.place || {};
       const html = `<b>${esc(pl.name)}</b>${conf(pl.confidence)}<br>${esc(p.display)}: ${hm(s.start)}–${hm(s.end)} (${dur(s.duration_s / 60)})${conf(s.confidence)}`
-        + `<br><span class="muted">${esc({ saved_place: "saved place", osm_poi: "map (OSM)", address: "nearest address", street: "nearest road", coordinates: "no map data", set_by_hand: "set by hand" }[pl.method] || pl.method)}`
-        + `${pl.category ? " · " + esc(pl.category.split("=").pop().replace(/_/g, " ")) : ""}${pl.address ? " · " + esc(pl.address) : ""}</span>`
+        + `<br><span class="muted">${esc({ saved_place: "saved place", business: "map data", osm_poi: "map (OSM)", address: "nearest address", street: "nearest road", coordinates: "no map data", set_by_hand: "set by hand" }[pl.method] || pl.method)}`
+        + `${pl.category ? " · " + esc(pl.category.split("=").pop().replace(/_/g, " ")) : ""}${pl.address ? " · " + esc(pl.address) : ""}${pl.sources ? " · " + esc(pl.sources.join(" + ")) : ""}</span>`
+        + (pl.or_nearby ? `<br><span class="muted">or nearby: ${esc(pl.or_nearby.join(", "))}</span>` : "")
         + (s.notable || []).map((n) => `<br>⚠ ${esc(n)}`).join("");
       L.circleMarker(s.centroid, { radius: Math.min(16, 6 + Math.sqrt(s.duration_s / 60) / 1.5), color: "#fff", weight: 2, fillColor: p.color, fillOpacity: s.confidence === "low" ? 0.35 : 0.85, dashArray: s.confidence === "low" ? "3 3" : null })
         .bindTooltip(`${esc(pl.name)} · ${dur(s.duration_s / 60)}`).bindPopup(html).addTo(L_tl);

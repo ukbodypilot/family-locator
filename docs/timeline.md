@@ -30,8 +30,9 @@ by jitter become one. Tight Wi-Fi fixes count as evidence of being indoors.
 **Place names**, in this order, and the result says which method made it:
 
 1. a saved place (geofence) the stop is inside;
-2. the nearest named business or place in the local OpenStreetMap extract, within the fix accuracy
-   (a shop beats the mall it is in, and both beat the car park), with the runners-up listed;
+2. the most likely named business from the local OpenStreetMap and Overture extracts, within the
+   fix accuracy (a shop beats the mall it is in, both beat the car park, a confident current name beats
+   a stale one), with the runners-up listed and "or nearby ..." when it can't tell adjacent units apart;
 3. the nearest street address from the extract; then the nearest named road; then coordinates.
 
 **Travel** is cut into runs of one mode from the speeds between fixes: walk (under 7 km/h), vehicle
@@ -84,6 +85,22 @@ pip install osmium
 python tools/osm_extract.py socal-latest.osm.pbf socal.sqlite
 cp socal.sqlite <family-locator>/data/osm/        # every data/osm/*.sqlite is used; add regions as files
 ```
+
+**Fresher business names: Overture Maps Places** (optional, strongly recommended). OpenStreetMap's
+shop and restaurant names can lag years behind (a burger place that became a chicken place). Overture
+publishes a monthly, multi-source places dataset with a confidence per place and closed places marked:
+
+```bash
+pip install duckdb                     # its wheels need a CPU with AVX2
+python tools/overture_extract.py --bbox -121.0,32.5,-114.1,35.8 data/osm/overture-socal.sqlite
+```
+
+It reads only the places in the box from Overture's public bucket (about 30 s for Southern California).
+Both sources are then used together: the same business in both counts once; Overture's confidence
+weighs in (a low-confidence name, often a closed or replaced business, loses to a confident one a unit
+away); a name only OSM knows gets a light doubt. When several units fit (adjacent shops, or units of
+one building by street address, whose map pins are only approximate) the label says
+"X or nearby Y / Z" at low confidence instead of picking one.
 
 **Road tiles for Valhalla** (podman or docker; the official image builds tiles from the extract):
 
