@@ -631,8 +631,11 @@ def label_place(lat: float, lon: float, acc: float, fences: list[dict], P: dict,
             "reasons": ["no map data for this spot"]}
 
 
+_NONWORD = re.compile(r"[^a-z0-9 ]")
+
+
 def _norm_name(n: str) -> str:
-    return re.sub(r"[^a-z0-9 ]", "", (n or "").lower()).split(" ")[0] if n else ""
+    return _NONWORD.sub("", n.lower()).split(" ")[0] if n else ""
 
 
 _ADDR = re.compile(r"^\s*(\d+)\s+(.+?)(?:,|$)")
@@ -667,6 +670,7 @@ def _place_candidates(lat, lon, P, stop_s: float = 0) -> list[dict]:
     raw = _near("poi", lat, lon, P["poi_search_m"])
     have_overture = any(p.get("src") == "overture" for p in raw)
     merged: list[dict] = []
+    by_name: dict[str, list[dict]] = {}     # normalised name -> merged entries (dense city: 1000+ places)
     for p in raw:
         d = haversine_m(lat, lon, p["lat"], p["lon"])
         d_eff = max(0.0, d - 0.8 * (p["size"] or 0))
@@ -681,7 +685,8 @@ def _place_candidates(lat, lon, P, stop_s: float = 0) -> list[dict]:
         c = {"name": p["name"], "category": p["cat"], "address": p["addr"], "distance_m": round(d),
              "inside_area": bool(p["size"]) and d_eff == 0, "sources": [src], "_d_eff": d_eff, "_pen": pen,
              "_conf": p.get("conf"), "_updated": p.get("updated"), "_lat": p["lat"], "_lon": p["lon"]}
-        twin = next((m for m in merged if _norm_name(m["name"]) == _norm_name(c["name"]) and src not in m["sources"]
+        key = _norm_name(c["name"])
+        twin = next((m for m in by_name.get(key, ()) if src not in m["sources"]
                      and haversine_m(m["_lat"], m["_lon"], c["_lat"], c["_lon"]) <= 80), None)
         if twin:   # same business in both sources: best geometry, Overture's confidence, both sources;
             # the higher category penalty (a bridge in either source is a bridge)
@@ -694,6 +699,7 @@ def _place_candidates(lat, lon, P, stop_s: float = 0) -> list[dict]:
                 twin["address"] = twin["address"] or c["address"]
             continue
         merged.append(c)
+        by_name.setdefault(key, []).append(c)
     for c in merged:
         why = []
         if c["_conf"] is not None:
