@@ -4,6 +4,12 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Trains fitted to the railway**: the route follows the identified line's tracks and the distance is
+  measured along them (Tachikawa-Shinjuku 16.8 mi instead of 20.2 fix-to-fix through rough fixes);
+  waypoints only where good fixes show another branch; dead-end track pieces within 30 m are joined
+  (stations, regional extract borders). Tested on Tokaido, Joetsu and Tohoku Shinkansen, Kintetsu,
+  JR Chuo lines.
+
 - Timeline: more regions are just more files: one Valhalla tile set built from several extracts, and an
   OSM + Overture database per region in data/osm/ (tested with Southern California + Kanto + Kansai).
 - Timeline trains: a vehicle leg that follows a railway the whole way and that the road network can't

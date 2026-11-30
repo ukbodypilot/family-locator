@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "11"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "17"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -69,6 +69,7 @@ DEFAULTS: dict = {
     "road_min_m": 200.0,          # road pieces shorter than this fold into their neighbours
     # trains
     "rail_near_m": 30.0, "rail_frac": 0.75, "station_near_m": 250.0,
+    "rail_fit_max_acc_m": 150.0,  # fixes rougher than this don't pull the train route about
     # labels
     "poi_search_m": 150.0, "addr_search_m": 60.0,
     # other
@@ -1149,6 +1150,199 @@ def train_details(pts: list[dict], P: dict, cls: dict) -> dict:
     return out
 
 
+def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
+    """Fit a train leg to the railway: snap each usable fix to the nearest track (tracks of the
+    identified line preferred, so the rapid tracks win over the local ones beside them) and route
+    along the track network between consecutive fixes. Returns the geometry along the rails and
+    the distance along them; pieces the network can't join are bridged in a straight line and
+    counted as gaps."""
+    import heapq
+    use = [p for p in pts if _acc(p) <= P["rail_fit_max_acc_m"]] or pts
+    if len(use) < 2:
+        return {"error": "too few usable fixes"}
+    la0, la1 = min(p["lat"] for p in use), max(p["lat"] for p in use)
+    lo0, lo1 = min(p["lon"] for p in use), max(p["lon"] for p in use)
+    # the line can swing well outside the box of sparse fixes (Kyoto-Nagoya goes north via
+    # Sekigahara): pad by a share of the trip's size, at least 600 m, at most ~9 km
+    pad = min(0.08, max(0.006, 0.12 * max(la1 - la0, lo1 - lo0)))
+    pad_la, pad_lo = pad, pad / max(0.2, math.cos(math.radians((la0 + la1) / 2)))
+    segs = []
+    for c in _osm():
+        try:
+            segs += [dict(r) for r in c.execute(
+                "SELECT t.lat1,t.lon1,t.lat2,t.lon2,t.lines FROM rail t JOIN rail_idx i ON t.id=i.id "
+                "WHERE i.lat1>=? AND i.lat0<=? AND i.lon1>=? AND i.lon0<=?",
+                (la0 - pad_la, la1 + pad_la, lo0 - pad_lo, lo1 + pad_lo))]
+        except sqlite3.Error:
+            continue
+    if not segs:
+        return {"error": "no railway in the map data here"}
+    key = lambda la, lo: (round(la, 6), round(lo, 6))
+    graph: dict = {}
+    on_line = lambda sg: bool(line) and line in (sg["lines"] or "").split(";")
+    for sg in segs:
+        a, b = key(sg["lat1"], sg["lon1"]), key(sg["lat2"], sg["lon2"])
+        L = haversine_m(sg["lat1"], sg["lon1"], sg["lat2"], sg["lon2"])
+        w = L * (1.0 if on_line(sg) or not line else 3.0)
+        graph.setdefault(a, []).append((b, w, L))
+        graph.setdefault(b, []).append((a, w, L))
+
+    # stitch dead ends to a nearby track within 30 m: regional extracts cut tracks at their border,
+    # and OSM track pieces don't always share a node at stations and switches
+    cell = 0.0003
+    buckets: dict = {}
+    for n0 in graph:
+        buckets.setdefault((int(n0[0] / cell), int(n0[1] / cell)), []).append(n0)
+    for n0 in [n for n, e in graph.items() if len(e) == 1]:
+        bx, by = int(n0[0] / cell), int(n0[1] / cell)
+        linked = {m for m, _, _ in graph[n0]}
+        best = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for m in buckets.get((bx + dx, by + dy), ()):
+                    if m == n0 or m in linked:
+                        continue
+                    d = haversine_m(*n0, *m)
+                    if d <= 30 and (best is None or d < best[0]):
+                        best = (d, m)
+        if best:
+            d, m = best
+            graph[n0].append((m, d, d))
+            graph[m].append((n0, d, d))
+
+    # connected pieces of the track network: start, end and waypoints must all sit on the same
+    # piece or no route exists
+    comp: dict = {}
+    for n0 in graph:
+        if n0 in comp:
+            continue
+        stack, cid = [n0], len(comp) and max(comp.values()) + 1 or 1
+        comp[n0] = cid
+        while stack:
+            x = stack.pop()
+            for y, _, _ in graph[x]:
+                if y not in comp:
+                    comp[y] = cid
+                    stack.append(y)
+
+    def candidates(p, line_only=False, k=12):
+        """Nearest track nodes to a fix, best first: [(score, node)]."""
+        out = []
+        lim = max(P["rail_near_m"], _acc(p)) + (400 if line_only else 60)
+        for sg in segs:
+            if line_only and line and not on_line(sg):
+                continue
+            d = _seg_dist_m(p["lat"], p["lon"], sg["lat1"], sg["lon1"], sg["lat2"], sg["lon2"])
+            if d > lim:
+                continue
+            d += 0 if (on_line(sg) or not line) else 40      # the identified line's tracks first
+            a, b = key(sg["lat1"], sg["lon1"]), key(sg["lat2"], sg["lon2"])
+            n = a if haversine_m(p["lat"], p["lon"], *a) <= haversine_m(p["lat"], p["lon"], *b) else b
+            out.append((d, n))
+        out.sort()
+        seen, uniq = set(), []
+        for d, n in out:
+            if n not in seen:
+                seen.add(n)
+                uniq.append((d, n))
+        return uniq[:k]
+
+    target_comp = None
+
+    def snap(p, line_only=False):
+        for d, n in candidates(p, line_only):
+            if target_comp is None or comp.get(n) == target_comp:
+                return n
+        return None
+
+    def route(a, b):
+        if a == b:
+            return [a], 0.0
+        dist, prev, h = {a: 0.0}, {}, [(0.0, a)]
+        real = {a: 0.0}
+        limit = 3 * 3 * haversine_m(*a, *b) + 50_000     # 3x straight, x3 for off-line weighting
+        while h:
+            d, n = heapq.heappop(h)
+            if n == b:
+                break
+            if d > dist.get(n, 1e18) or d > limit:
+                continue
+            for m, w, L in graph.get(n, ()):
+                nd = d + w
+                if nd < dist.get(m, 1e18):
+                    dist[m], prev[m], real[m] = nd, n, real[n] + L
+                    heapq.heappush(h, (nd, m))
+        if b not in prev:
+            return None, None
+        path = [b]
+        while path[-1] != a:
+            path.append(prev[path[-1]])
+        return path[::-1], real[b]
+
+    # A train follows its line between stations: route from the first fix to the last along the
+    # line, then add a waypoint only where good fixes say the route went elsewhere (a branch).
+    ends = (use[0], use[-1])
+    pairs = []
+    for line_only in (True, False):   # the line's own tracks first; any track if they don't join
+        ca, cb = candidates(ends[0], line_only), candidates(ends[1], line_only)
+        pairs = [(da + db, na, nb) for da, na in ca for db, nb in cb if comp.get(na) == comp.get(nb)]
+        if pairs:
+            break
+    if not pairs:
+        return {"error": "no connected railway between the first and last fixes in the map data"}
+    _, a, b = min(pairs)
+    target_comp = comp[a]
+    good = [p for p in use if _acc(p) <= 60]
+
+    def far_fix(path, i0, i1):
+        """The good fix in this piece's own time span furthest from its route, if > 400 m."""
+        worst = None
+        for i in range(i0 + 1, i1):
+            p = good[i]
+            d = min(haversine_m(p["lat"], p["lon"], *n) for n in path[::3] or path)
+            if d > 400 and (worst is None or d > worst[0]):
+                worst = (d, i)
+        return worst
+
+    # pieces carry the range of good fixes they cover, so a waypoint always lies between its ends
+    pieces, gaps, gap_m = [(a, b, -1, len(good))], 0, 0.0
+    for _ in range(6):              # split where the route strays from the fixes
+        out, changed = [], False
+        for x, y, i0, i1 in pieces:
+            path, L = route(x, y)
+            w = far_fix(path, i0, i1) if path else None
+            m = snap(good[w[1]]) if w else None
+            if m and m not in (x, y):
+                out += [(x, m, i0, w[1]), (m, y, w[1], i1)]
+                changed = True
+            else:
+                out.append((x, y, i0, i1))
+        pieces = out
+        if not changed:
+            break
+    geom, total = [list(a)], 0.0
+    for x, y, _, _ in pieces:
+        path, L = route(x, y)
+        straight = haversine_m(*x, *y)
+        if path is None or L > 2 * straight + 1500:     # not joined, or a silly detour: bridge it
+            gaps += 1
+            gap_m += straight
+            total += straight
+            geom.append(list(y))
+            continue
+        total += L
+        geom += [list(n) for n in path[1:]]
+    share = gap_m / max(1.0, total)
+    fix_path = sum(haversine_m(p["lat"], p["lon"], q["lat"], q["lon"]) for p, q in zip(use, use[1:]))
+    if total > 1.3 * fix_path + 3000:
+        return {"error": f"the railway route ({total / 1000:.0f} km) is much longer than the fixes' own path "
+                         f"({fix_path / 1000:.0f} km): not trusted"}
+    return {"geometry": [[round(la, 6), round(lo, 6)] for la, lo in geom], "distance_m": round(total),
+            "gaps": gaps, "gap_share": round(share, 2), "fixes_used": len(use), "fixes_total": len(pts),
+            "waypoints": len(pieces) - 1,
+            "confidence": "high" if share < 0.05 else "medium" if share < 0.25 else "low"}
+
+
 def hidden_stops(pts: list[dict], P: dict, typical_kmh: float) -> list[dict]:
     """Time between two moving fixes that travel alone can't explain: there was probably a stop."""
     out = []
@@ -1257,8 +1451,19 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
                     leg["geometry"] = m["geometry"]
         elif no_match:
             leg["route_note"] = "map matching switched off here by hand" + (f": {no_match['note']}" if no_match["note"] else "")
-        elif leg["mode"] == "train":
-            leg["distance_method"] = "fix_to_fix_along_rail"
+        if leg["mode"] == "train" and P["match"] and not no_match:
+            rf = rail_fit(rp, (leg.get("train") or {}).get("line"), P)
+            if rf.get("error"):
+                leg["route_note"] = f"not fitted to the railway: {rf['error']}"
+                leg["distance_method"] = "fix_to_fix"
+            else:
+                leg["route_confidence"] = rf["confidence"]
+                leg["route_quality"] = {k: rf[k] for k in ("gaps", "gap_share", "fixes_used", "fixes_total", "waypoints")}
+                if rf["gap_share"] <= 0.25:
+                    dist = rf["distance_m"]
+                    leg["distance_method"] = "along_railway"
+                if include_route:
+                    leg["geometry"] = rf["geometry"]
         if include_route:
             leg["raw"] = [[round(p["ts"]), round(p["lat"], 6), round(p["lon"], 6), round(_acc(p), 1),
                            p.get("kind")] for p in rp]

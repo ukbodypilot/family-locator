@@ -260,6 +260,30 @@ CREATE VIRTUAL TABLE poi_idx USING rtree(id, lat0, lat1, lon0, lon1);""")
         f.unlink(); o.unlink()
 
 
+def test_rail_fit_follows_the_identified_line():
+    f = _osm_fixture()
+    c = sqlite3.connect(f)
+    # two parallel east-west lines 60 m apart, 5 km long, in 50 m segments; the fixes wobble between
+    rid = 0
+    for name, dlat in (("Rapid", 0.0), ("Local", 0.00054)):
+        for k in range(100):
+            lo1, lo2 = -122.40 + k * 0.00057, -122.40 + (k + 1) * 0.00057
+            rid += 1
+            c.execute("INSERT INTO rail VALUES(?,?,?,?,?,?,?,?,?)", (rid, rid, "rail", name, name, 37.80 + dlat, lo1,
+                                                                   37.80 + dlat, lo2))
+            c.execute("INSERT INTO rail_idx VALUES(?,?,?,?,?)", (rid, 37.80 + dlat, 37.80 + dlat, lo1, lo2))
+    c.commit(); c.close()
+    try:
+        pts = [{"lat": 37.80 + (0.0004 if k % 2 else -0.0001), "lon": -122.40 + k * 0.0057, "acc": 40, "rough": False}
+               for k in range(11)]
+        r = tl.rail_fit(pts, "Rapid", tl.DEFAULTS)
+        assert not r.get("error"), r
+        assert r["gaps"] == 0 and 4800 < r["distance_m"] < 5200, r            # along the line, no zigzag
+        assert all(abs(la - 37.80) < 1e-6 for la, lo in r["geometry"]), "stayed on the Rapid tracks"
+    finally:
+        f.unlink()
+
+
 def test_resolve_person_prefers_phone():
     db.upsert_device("icloud:rp-pad", "icloud", "Pad", owner="Res Person", device_class="iPad")
     db.upsert_device("icloud:rp-phone", "icloud", "Phone", owner="Res Person", device_class="iPhone")

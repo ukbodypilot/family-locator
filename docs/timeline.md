@@ -39,6 +39,10 @@ by jitter become one. Tight Wi-Fi fixes count as evidence of being indoors.
 (over 25 km/h), and in between "unknown" (bike, a run, or slow traffic). A vehicle run is a **train** when
 most of its fixes lie on a railway and it stops only at stations (or goes faster than any road); the line
 and stations come from the extract. Without map data for the area it says "car or train", not a guess.
+A train leg is then fitted to the railway: the route runs along the identified line's tracks from the
+first fix to the last (a parallel local line or subway doesn't pull it sideways), with a waypoint only
+where good fixes show it took another branch; its distance is measured along the rails. Track pieces
+that don't share a node (at stations, or where two regional extracts meet) are joined when within 30 m.
 
 **Roads.** Car and walk runs are map-matched with [Valhalla](https://github.com/valhalla/valhalla)'s
 Meili HMM matcher, which routes between fixes on the road network (Find My fixes are about a minute
