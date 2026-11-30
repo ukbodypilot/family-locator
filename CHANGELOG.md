@@ -5,7 +5,7 @@ All notable changes to Family Locator. The version is the git tag.
 ## [Unreleased]
 
 - **Trains fitted to the railway**: the route follows the identified line's tracks and the distance is
-  measured along them (Tachikawa-Shinjuku 16.8 mi instead of 20.2 fix-to-fix through rough fixes);
+  measured along them (a 27 km commuter ride: 27 km, not 32 fix-to-fix through rough fixes);
   waypoints only where good fixes show another branch; dead-end track pieces within 30 m are joined
   (stations, regional extract borders). Tested on Tokaido, Joetsu and Tohoku Shinkansen, Kintetsu,
   JR Chuo lines.

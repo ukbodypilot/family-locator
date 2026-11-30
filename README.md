@@ -38,6 +38,11 @@ My locations, shows people on a map and a per-person timeline, and sends alerts 
   always carry the current address.
 - **Rich map.** 12 base maps including satellite, hybrid, terrain, public transport and two dark styles, a railway overlay, zoom to
   street-entrance level, search for people, places, addresses and coordinates, and a heatmap.
+- **"Where did they go?" as a story.** The timeline turns a day's fixes into stops with names (saved
+  places first, then shops and restaurants from local OpenStreetMap and Overture data) and the travel
+  between them: drives map-matched to named roads, walks, and trains fitted to the railway with line and
+  stations. Every item says how sure it is. Local map data only: no position leaves the machine.
+  Optional; needs map data for your region ([timeline](docs/timeline.md)).
 - **Insights.** Distance per day, trips, stays, the places someone visits most, and battery over time.
 - **Extras.** AirTag history through FindMy.py (needs keys from a Mac). Past locations backfilled
   from iCloud Photos or a photo folder.
@@ -96,6 +101,7 @@ walkthrough, including a manual install, is in [Getting started](docs/getting-st
 |---|---|
 | [Getting started](docs/getting-started.md) | Install, first sign-in, adding places, running as a service |
 | [Using the app](docs/user-guide.md) | People, map, timeline, search, places, insights, every control |
+| [Timeline](docs/timeline.md) | Stops, drives, walks and trains with names; setting up the local map data |
 | [Tracking and following](docs/tracking.md) | Per-person intervals, following people while they move, what it costs |
 | [Alerts and the daily summary](docs/alerts.md) | What triggers an email, per-person rules, quiet hours |
 | [Phone access](docs/phone-access.md) | Using it from anywhere through the radio gateway's tunnel |
