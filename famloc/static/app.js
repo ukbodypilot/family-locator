@@ -659,6 +659,7 @@ async function loadTimelineLayer() {
   L_tl.clearLayers(); L_tlraw.clearLayers();          // never leave another range's routes on show
   try {
     const ppl = S.people.filter(personOn).filter((p) => p.carried.length);
+    tlAsked = new Set(ppl.map((p) => p.name));       // asked, answered or not: never re-asked in a loop
     const res = await Promise.all(ppl.map((p) => api(`/api/timeline?person=${encodeURIComponent(p.name)}&start=${a}&end=${b}`, { timeout: 120000 })
       .then((r) => [p, r]).catch((e) => [p, { error: e.message }])));
     const stale = seq !== tlSeq || Math.abs(S.start - a) > 120 || Math.abs(S.end - b) > 120;
@@ -675,14 +676,18 @@ async function loadTimelineLayer() {
 /* The layer shows the same stretch of time as the tracks: from the start of the trail up to the
    moment on show (the whole range at the far right of the Trail slider). It redraws from the last
    answers as the time or trail moves, without asking the server again. */
-var tlRes = [], tlKey = "";   // var: render() may run before this line during load
+var tlRes = [], tlKey = "", tlAsked = new Set();   // var: render() may run before this line during load
 function tlWindow() { const tr = trailSec(); return [tr ? Math.max(S.start, S.t - tr) : S.start, S.t]; }
 function redrawTimeline() {
-  const [a, b] = tlWindow(), key = `${Math.round(a / 30)}|${Math.round(b / 30)}|${tlRes.length}`;
+  // who is on the map is part of what's drawn: hiding someone takes their routes off at once
+  const shown = S.people.filter(personOn).map((p) => p.name);
+  const [a, b] = tlWindow(), key = `${Math.round(a / 30)}|${Math.round(b / 30)}|${tlRes.length}|${shown.join(",")}`;
   if (key === tlKey) return;
   tlKey = key;
   L_tl.clearLayers(); L_tlraw.clearLayers();
-  for (const [p, r] of tlRes) drawTimeline(p, r, a, b);
+  for (const [p, r] of tlRes) if (shown.includes(p.name)) drawTimeline(p, r, a, b);
+  // someone shown again whose timeline wasn't fetched (hidden at the time): fetch it
+  if (!tlBusy && S.people.some((p) => personOn(p) && p.carried.length && !tlAsked.has(p.name))) loadTimelineLayer();
 }
 function drawTimeline(p, r, wa = -Infinity, wb = Infinity) {
   const today = new Date().toDateString();
@@ -960,7 +965,7 @@ function render(full = false) {
   scrub.setAttribute("aria-valuetext", dt(S.t));
   updateBanner();
   const trail = trailSec(), from = trail ? Math.max(S.start, S.t - trail) : S.start, trackAcc = confAcc();
-  if (tlRes && tlRes.length) redrawTimeline();
+  if (tlRes && (map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) redrawTimeline();
   L_tracks.clearLayers(); L_people.clearLayers(); L_acc.clearLayers(); L_points.clearLayers(); L_devices.clearLayers();
   const heat = [], wantDots = map.hasLayer(L_points), wantHeat = map.hasLayer(L_heat), wantDevs = map.hasLayer(L_devices);
 
