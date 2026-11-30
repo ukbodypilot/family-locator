@@ -4,6 +4,9 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.2.3] -- 2026-11-30
+
+
 - The heatmap follows the Trail like the tracks and timeline routes: the fixes from the start of the
   trail up to the moment on show (Trail at the far right = the whole range). Page only.
 
