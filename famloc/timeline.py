@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "17"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "19"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -1255,29 +1255,44 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
                 return n
         return None
 
-    def route(a, b):
-        if a == b:
-            return [a], 0.0
-        dist, prev, h = {a: 0.0}, {}, [(0.0, a)]
-        real = {a: 0.0}
-        limit = 3 * 3 * haversine_m(*a, *b) + 50_000     # 3x straight, x3 for off-line weighting
-        while h:
+    def sssp(a, targets, reach_m):
+        """Dijkstra from a until every target is settled (or the search passes reach_m)."""
+        dist, prev, real, h = {a: 0.0}, {}, {a: 0.0}, [(0.0, a)]
+        left = set(targets) - {a}
+        while h and left:
             d, n = heapq.heappop(h)
-            if n == b:
-                break
-            if d > dist.get(n, 1e18) or d > limit:
+            if d > dist.get(n, 1e18) or d > reach_m:
                 continue
+            left.discard(n)
             for m, w, L in graph.get(n, ()):
                 nd = d + w
                 if nd < dist.get(m, 1e18):
                     dist[m], prev[m], real[m] = nd, n, real[n] + L
                     heapq.heappush(h, (nd, m))
+        return dist, prev, real
+
+    def route(a, b):
+        if a == b:
+            return [a], 0.0
+        limit = 3 * 3 * haversine_m(*a, *b) + 50_000     # 3x straight, x3 for off-line weighting
+        dist, prev, real = sssp(a, [b], limit)
         if b not in prev:
             return None, None
         path = [b]
         while path[-1] != a:
             path.append(prev[path[-1]])
         return path[::-1], real[b]
+
+    def best_end(fixed, cands, reach_from):
+        """Of the track points near a fix, the one the line reaches most directly from `fixed`:
+        the nearest point can be on the other track, and reaching it means running past the
+        station to a crossover and back."""
+        cands = [(d, n) for d, n in cands if comp.get(n) == comp.get(fixed)]
+        if not cands:
+            return None
+        dist, _, real = sssp(fixed, [n for _, n in cands], 3 * 3 * reach_from + 50_000)
+        scored = [(real[n] + 3 * d, n) for d, n in cands if n in real]
+        return min(scored)[1] if scored else cands[0][1]
 
     # A train follows its line between stations: route from the first fix to the last along the
     # line, then add a waypoint only where good fixes say the route went elsewhere (a branch).
@@ -1292,6 +1307,10 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
         return {"error": "no connected railway between the first and last fixes in the map data"}
     _, a, b = min(pairs)
     target_comp = comp[a]
+    span = haversine_m(*a, *b)
+    lo_ = line_only if pairs else False
+    b = best_end(a, candidates(ends[1], lo_) or candidates(ends[1]), span) or b
+    a = best_end(b, candidates(ends[0], lo_) or candidates(ends[0]), span) or a
     good = [p for p in use if _acc(p) <= 60]
 
     def far_fix(path, i0, i1):
@@ -1304,6 +1323,18 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
                 worst = (d, i)
         return worst
 
+    def best_waypoint(x, y, fix):
+        """The track point near a fix that makes x -> point -> y most direct (no running past a
+        station onto the other track and back)."""
+        cands = [(d, n) for d, n in candidates(fix) if comp.get(n) == comp.get(x)]
+        if not cands:
+            return None
+        reach = 3 * 3 * (haversine_m(*x, *y) + haversine_m(fix["lat"], fix["lon"], *x)) + 50_000
+        _, _, rx = sssp(x, [n for _, n in cands], reach)
+        _, _, ry = sssp(y, [n for _, n in cands], reach)
+        scored = [(rx[n] + ry[n] + 3 * d, n) for d, n in cands if n in rx and n in ry]
+        return min(scored)[1] if scored else None
+
     # pieces carry the range of good fixes they cover, so a waypoint always lies between its ends
     pieces, gaps, gap_m = [(a, b, -1, len(good))], 0, 0.0
     for _ in range(6):              # split where the route strays from the fixes
@@ -1311,7 +1342,7 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
         for x, y, i0, i1 in pieces:
             path, L = route(x, y)
             w = far_fix(path, i0, i1) if path else None
-            m = snap(good[w[1]]) if w else None
+            m = best_waypoint(x, y, good[w[1]]) if w else None
             if m and m not in (x, y):
                 out += [(x, m, i0, w[1]), (m, y, w[1], i1)]
                 changed = True
@@ -1332,6 +1363,54 @@ def rail_fit(pts: list[dict], line: str | None, P: dict) -> dict:
             continue
         total += L
         geom += [list(n) for n in path[1:]]
+    # a route that still runs past the last fix and comes back (or leaves the first fix, wanders
+    # and returns): cut the excursion off. For the end: the FIRST time the route passes near the
+    # last fix, within its final 30%; for the start: the LAST time near the first fix, in its first 30%.
+    def trim(geom_, fix, at_end):
+        n_ = len(geom_)
+        if n_ < 3:
+            return geom_
+        dl = [haversine_m(*q, fix["lat"], fix["lon"]) for q in geom_]
+        best = min(dl)
+        if at_end:
+            idx = [i for i in range(int(0.7 * n_), n_) if dl[i] <= best + 30]
+            k = idx[0] if idx else n_ - 1
+            cut = sum(haversine_m(*x, *y) for x, y in zip(geom_[k:], geom_[k + 1:]))
+            return geom_[:k + 1] if cut > 100 else geom_
+        idx = [i for i in range(0, int(0.3 * n_) + 1) if dl[i] <= best + 30]
+        k = idx[-1] if idx else 0
+        cut = sum(haversine_m(*x, *y) for x, y in zip(geom_[:k], geom_[1:k + 1]))
+        return geom_[k:] if cut > 100 else geom_
+    def unspur(g_):
+        """Cut out-and-back spurs: a reversal whose two sides come back within 25 m of each other.
+        A train doesn't run down the line and back between two fixes."""
+        def brg(a_, b_):
+            return math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0]))
+        i = 1
+        while i < len(g_) - 1:
+            t = abs((brg(g_[i], g_[i + 1]) - brg(g_[i - 1], g_[i]) + 180) % 360 - 180)
+            if t > 150:
+                best_jk = None
+                for j in range(i - 1, max(-1, i - 400), -1):
+                    for k in range(i + 1, min(len(g_), i + 400)):
+                        if haversine_m(*g_[j], *g_[k]) < 25:
+                            best_jk = (j, k)
+                            break
+                    if best_jk is None and haversine_m(*g_[j], *g_[i]) > 3000:
+                        break
+                if best_jk:
+                    j, k = best_jk
+                    g_ = g_[:j + 1] + g_[k + 1:]
+                    i = max(1, j)
+                    continue
+            i += 1
+        return g_
+
+    before = sum(haversine_m(*x, *y) for x, y in zip(geom, geom[1:]))
+    geom = trim(trim(unspur(geom), ends[0], False), ends[1], True)
+    after = sum(haversine_m(*x, *y) for x, y in zip(geom, geom[1:]))
+    total -= before - after
+
     share = gap_m / max(1.0, total)
     fix_path = sum(haversine_m(p["lat"], p["lon"], q["lat"], q["lon"]) for p, q in zip(use, use[1:]))
     if total > 1.3 * fix_path + 3000:

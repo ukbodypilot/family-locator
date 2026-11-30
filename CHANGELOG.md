@@ -4,6 +4,10 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- Train routes no longer run past a station and back: the start, end and waypoints are chosen by
+  which track point makes the most direct route along the line (the nearest one can be on the other
+  track, reached only via a crossover beyond the station), and any out-and-back spur left is cut.
+
 ## [3.0.0] -- 2026-11-30
 
 The timeline grows up: names from two map sources, trains fitted to the railway, several regions,

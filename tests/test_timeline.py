@@ -284,6 +284,34 @@ def test_rail_fit_follows_the_identified_line():
         f.unlink()
 
 
+def test_rail_fit_never_runs_past_the_last_fix_and_back():
+    f = _osm_fixture()
+    c = sqlite3.connect(f)
+    # one line, two tracks 20 m apart, joined only by a crossover 1 km beyond where the ride ends;
+    # the last fix sits nearer the far track, so 'nearest track' alone would run on and come back
+    rid = 0
+    def seg(la1, lo1, la2, lo2):
+        nonlocal rid
+        rid += 1
+        c.execute("INSERT INTO rail VALUES(?,?,?,?,?,?,?,?,?)", (rid, rid, "rail", "L", "L", la1, lo1, la2, lo2))
+        c.execute("INSERT INTO rail_idx VALUES(?,?,?,?,?)", (rid, min(la1, la2), max(la1, la2), min(lo1, lo2), max(lo1, lo2)))
+    for dlat in (0.0, 0.00018):
+        for k in range(80):
+            seg(37.80 + dlat, -122.40 + k * 0.00057, 37.80 + dlat, -122.40 + (k + 1) * 0.00057)
+    seg(37.80, -122.40 + 80 * 0.00057, 37.80018, -122.40 + 80 * 0.00057)     # crossover at the far end
+    c.commit(); c.close()
+    try:
+        pts = [{"lat": 37.80, "lon": -122.40 + k * 0.0004, "acc": 10, "rough": False} for k in range(9)]
+        pts.append({"lat": 37.80014, "lon": -122.40 + 9 * 0.0004, "acc": 10, "rough": False})   # leans to track 2
+        r = tl.rail_fit(pts, "L", tl.DEFAULTS)
+        assert not r.get("error"), r
+        end_lon = max(lo for la, lo in r["geometry"])
+        assert end_lon < -122.40 + 10 * 0.0004 + 0.0002, "ran past the last fix"
+        assert r["distance_m"] < 450, r["distance_m"]
+    finally:
+        f.unlink()
+
+
 def test_resolve_person_prefers_phone():
     db.upsert_device("icloud:rp-pad", "icloud", "Pad", owner="Res Person", device_class="iPad")
     db.upsert_device("icloud:rp-phone", "icloud", "Phone", owner="Res Person", device_class="iPhone")
