@@ -4,6 +4,8 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [2.4.0] -- 2026-11-29
+
 - **Timeline** (`/api/timeline`, map layer "Timeline: routes by mode + stops", docs/timeline.md): a
   device's or person's fixes as stops and travel. Stops by accuracy-scaled clustering, not dwell time
   (2-minute stops count; jitter and pottering about don't split them). Places named from saved places,
