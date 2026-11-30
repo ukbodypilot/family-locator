@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "9"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "10"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -1198,6 +1198,11 @@ def build_move(pts: list[dict], P: dict, matcher: Matcher, ovs: list[dict], incl
                 leg["train"] = train_details(rp, P, c)
             if c.get("alongside_rail"):
                 leg["alongside_rail"] = c["alongside_rail"]
+        if leg["mode"] in ("car", "train", "vehicle") and path_m < 400 and len(rp) < 4:
+            leg.update(mode="unknown", confidence="low",
+                       reasons=[f"{len(rp)} fixes over {path_m:.0f} m: too short to tell how"])
+            leg.pop("train", None)
+            leg.pop("alongside_rail", None)
         if len(rp) < 3 and leg["mode"] != "unknown":
             leg["confidence"] = "low"
             leg["reasons"].append("only %d fixes" % len(rp))
