@@ -622,7 +622,9 @@ function drawTimeline(p, r) {
     }
     for (const l of s.legs || []) {
       const matched = l.geometry && l.geometry.length > 1;
-      const line = matched ? l.geometry : (l.raw || []).map((x) => [x[1], x[2]]);
+      const line = (matched ? l.geometry : (l.raw || []).map((x) => [x[1], x[2]])).slice();
+      if (l.connect_from) line.unshift(l.connect_from);   // join the route to the stops it runs between
+      if (l.connect_to) line.push(l.connect_to);
       if (line.length < 2) continue;
       const unsure = l.confidence === "low" || l.route_confidence === "low" || !matched;
       const roads = (l.roads || []).filter((x) => x.distance_m >= 200).map((x) => `${esc(x.road)} ${(x.distance_m / 1609.344).toFixed(1)} mi${x.confidence === "low" ? " (?)" : ""}`).join(" → ");

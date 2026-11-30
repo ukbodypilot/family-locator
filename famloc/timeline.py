@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "1"
+ALGO_VERSION = "2"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -894,8 +894,26 @@ def collapse_roads(resp: dict, pts: list[dict], P: dict) -> dict:
     score = (q["matched_frac"] - 0.15 * detours - 0.1 * gaps - q["gap_share"]
              - (0.2 if (q["median_offset_m"] or 0) > 25 else 0))
     return {"roads": roads, "distance_m": round(total), "quality": q, "confidence": _conf(score),
-            "geometry": [[round(la, 6), round(lo, 6)] for la, lo in
-                         shape[edges[e0].get("begin_shape_index", 0): edges[e1].get("end_shape_index", len(shape)) + 1]]}
+            "geometry": _trim_geometry(shape, edges, e0, e1, used[0], used[-1])}
+
+
+def _trim_geometry(shape, edges, e0, e1, m0, m1) -> list[list[float]]:
+    """The matched path from where the first fix matched to where the last one did (not from the start
+    of the first road edge to the end of the last, which overshoots the stop)."""
+    if not shape:
+        return []
+
+    def nearest(m, e):
+        lo, hi = e.get("begin_shape_index", 0), min(e.get("end_shape_index", len(shape) - 1), len(shape) - 1)
+        if "lat" not in m:
+            return lo, None
+        k = min(range(lo, hi + 1), key=lambda i: haversine_m(m["lat"], m["lon"], *shape[i]))
+        return k, (m["lat"], m["lon"])
+    k0, p0 = nearest(m0, edges[e0])
+    k1, p1 = nearest(m1, edges[e1])
+    mid = shape[k0 + 1:k1] if k1 > k0 + 1 else []
+    pts = ([p0] if p0 else [shape[k0]]) + mid + ([p1] if p1 else [shape[k1]])
+    return [[round(la, 6), round(lo, 6)] for la, lo in pts]
 
 
 def match_run(pts: list[dict], mode: str, P: dict, matcher: Matcher) -> dict:
@@ -1197,6 +1215,15 @@ def build(device_id: str, t0: float, t1: float, params: dict | None = None, *, o
         s["still_there"] = s is segments[-1] and newest is not None and s["end"] >= newest - 1
         s["centroid"] = [round(s.pop("lat"), 6), round(s.pop("lon"), 6)]
     segments = _merge_same_place(segments, P)
+    # where each move starts and ends: the stop's centre (the phone's parked position), so the drawn
+    # route meets the stop marker. Kept apart from the matched geometry, which stays as matched.
+    for k, s in enumerate(segments):
+        if s["type"] != "move" or not s.get("legs"):
+            continue
+        if k > 0 and segments[k - 1]["type"] == "stop":
+            s["legs"][0]["connect_from"] = segments[k - 1]["centroid"]
+        if k + 1 < len(segments) and segments[k + 1]["type"] == "stop":
+            s["legs"][-1]["connect_to"] = segments[k + 1]["centroid"]
     for s in segments:
         s.pop("_pts", None)
         s["duration_s"] = round(s["end"] - s["start"])

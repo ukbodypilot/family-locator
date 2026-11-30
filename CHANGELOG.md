@@ -4,6 +4,10 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- Timeline routes meet their stops: the matched path is trimmed to where the first and last fixes matched
+  (it used to run to the end of the road edge), and each leg carries `connect_from` / `connect_to`, the
+  stop centres it runs between, which the map joins on. Stored runs are recomputed (algorithm 2).
+
 - **Heatmap covers the whole range**, whatever the playback position or trail (it used to stop at the
   moment you scrubbed to, so a place you had just reached barely showed), from each person's main device
   only (AirPods copy the phone's fixes). Drawn at half opacity so the map and tracks show through.
