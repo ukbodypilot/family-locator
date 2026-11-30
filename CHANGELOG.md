@@ -4,6 +4,9 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.2.0] -- 2026-11-30
+
+
 - **Scroll on the timeline to zoom the time range** around the moment under the cursor (10 minutes to
   5 years), like the map; a sideways trackpad scroll pans it. Lanes and map redraw at once from the
   fixes already loaded; the new range is fetched when the wheel stops. Page only.
