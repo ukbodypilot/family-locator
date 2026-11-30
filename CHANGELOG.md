@@ -4,6 +4,11 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Heatmap covers the whole range**, whatever the playback position or trail (it used to stop at the
+  moment you scrubbed to, so a place you had just reached barely showed), from each person's main device
+  only (AirPods copy the phone's fixes). Drawn at half opacity so the map and tracks show through.
+- Timeline: accessories whose fixes mirror the phone (AirPods) are never reported as "last seen here".
+
 ## [2.4.0] -- 2026-11-29
 
 - **Timeline** (`/api/timeline`, map layer "Timeline: routes by mode + stops", docs/timeline.md): a

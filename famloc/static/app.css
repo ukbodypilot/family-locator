@@ -328,3 +328,6 @@ label.tb-slider { display: inline-flex; flex-direction: row; align-items: center
   .speed-legend .sl-unsure { display: none; }
   #lockChip { top: 50px; }
 }
+
+/* heatmap at half opacity so the map and tracks show through (Robin, 2026-11-29) */
+.leaflet-heatmap-layer { opacity: 0.5; }

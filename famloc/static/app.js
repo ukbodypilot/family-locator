@@ -878,6 +878,10 @@ function render(full = false) {
   /* The line joins only good fixes. A rough one (worse than the Fixes slider, default ROUGH_ACC: Wi-Fi/cell-tower guesses) is
      shown as a small ring on its own instead of being joined in, so a scatter of rough fixes reads
      as points rather than spaghetti. Click either for the fix and its accuracy circle. */
+  /* The heatmap is "where time was spent over the whole range": every fix of the person's main
+     device (an AirPod or Watch copies the phone's fixes, so only one device each), whatever the
+     playback position and trail. */
+  const heatAll = (d) => { if (d) for (const p of S.data[d.id] || []) heat.push([p[1], p[2], 0.5]); };
   const drawTrack = (d, color, opts = {}) => {
     const a = S.data[d.id]; if (!a || !a.length) return;
     const i1 = idxAt(a, S.t); if (i1 < 0) return;
@@ -886,7 +890,6 @@ function render(full = false) {
     const good = [];
     for (let i = i0; i <= i1; i++) {
       const p = a[i];
-      if (wantHeat) heat.push([p[1], p[2], 0.5]);
       if (wantDots) L.circleMarker([p[1], p[2]], { radius: 3, color, weight: 1, fillOpacity: 0.7, renderer: dotsR }).on("click", (e) => { L.DomEvent.stop(e); selectFix(d, p); }).addTo(L_points);
       if ((p[3] || 0) > trackAcc) {
         if (!wantDots) L.circleMarker([p[1], p[2]], { radius: 3, color, weight: 1.5, opacity: 0.8 * (opts.opacity || 1), fill: false, renderer: dotsR })
@@ -936,6 +939,7 @@ function render(full = false) {
     // Track the device the marker is placed by, so marker and line always join. Draw the main
     // device too (faintly) when it's a different one, e.g. an iPad that stayed at home.
     const prim = primaryOf(p), markDev = st.pos ? st.pos.dev : prim;
+    if (wantHeat) heatAll(prim || markDev);
     if (markDev) drawTrack(markDev, p.color);
     if (prim && markDev && prim.id !== markDev.id) drawTrack(prim, p.color, { weight: 2, opacity: 0.35, dash: "2 6" });
     if (!st.pos) continue;
@@ -971,6 +975,7 @@ function render(full = false) {
     if (!devOn(d)) continue;
     const pt = lastAt(d.id, S.t) || (S.follow ? lastOf(d) : null); if (!pt) continue;
     drawTrack(d, "#7a7f86", { weight: 2, dash: "4 4" });
+    if (wantHeat) heatAll(d);
     L.marker([pt[1], pt[2]], { icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11], html: `<div class="dmark" style="background:#5e6b78;width:22px;height:22px;display:grid;place-items:center"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:#fff;stroke-width:2">${ICONS.tag}</svg></div>` }), title: d.name })
       .bindPopup(() => fixPopup(d, pt, true), { autoPan: false }).on("click", () => lockOn({ kind: "d", id: d.id })).addTo(L_people);
   }
