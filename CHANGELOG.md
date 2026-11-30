@@ -4,6 +4,11 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.0.0] -- 2026-11-30
+
+The timeline grows up: names from two map sources, trains fitted to the railway, several regions,
+local time zones. Everything below is optional and local; without map data the app works as before.
+
 - **Trains fitted to the railway**: the route follows the identified line's tracks and the distance is
   measured along them (a 27 km commuter ride: 27 km, not 32 fix-to-fix through rough fixes);
   waypoints only where good fixes show another branch; dead-end track pieces within 30 m are joined
