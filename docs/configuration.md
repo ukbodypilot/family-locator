@@ -78,6 +78,7 @@ Per-person intervals and follow switches are set on the Setup tab and stored in 
 | Key | Default | Meaning |
 |---|---|---|
 | `nominatim_url` | `https://nominatim.openstreetmap.org` | Geocoder for address search and "What's here?". Point it at your own Nominatim to keep searches local. |
+| `valhalla_url` | blank | Local Valhalla server for the timeline's map matching (road names, route distances), e.g. `http://127.0.0.1:8002`. Blank = no matching. See [timeline.md](timeline.md). |
 | `thunderforest_key` | blank | Optional [Thunderforest](https://www.thunderforest.com/) API key (the free tier is enough). Adds the "Transport (Thunderforest)" base map. The key is sent to the browser to fetch tiles. |
 
 ## Environment

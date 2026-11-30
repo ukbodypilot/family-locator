@@ -22,6 +22,7 @@ quiet_from_hour = -1      # (UI) no alert emails from this hour...
 quiet_to_hour = -1        # (UI) ...until this hour; -1 = off
 
 [maps]
+valhalla_url = ""        # e.g. "http://127.0.0.1:8002": local Valhalla for the timeline's road names (docs/timeline.md)
 thunderforest_key = ""  # optional, free at thunderforest.com: adds the Thunderforest Transport base map
 
 [links]

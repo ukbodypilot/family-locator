@@ -110,6 +110,10 @@ strict-origin`, so the secret never leaves in a Referer header.
 | GET | `/api/points?start&end[&devices][&max_acc]` | Fixes in a range, grouped by device: `[ts, lat, lon, acc, battery, kind, meta]`. |
 | GET | `/api/range` | First and last fix time, and the count. |
 | GET | `/api/analysis?device&start&end` | km, stays, trips, per-day km, top places. |
+| GET | `/api/timeline?person\|device&start&end\|hours` | Stops, travel, modes, roads, summary ([timeline.md](timeline.md)); any `timeline.DEFAULTS` key as a parameter, `geometry=0`, `reprocess=1`, `run=<id>`. |
+| GET | `/api/timeline/runs?device` | Stored timeline runs. |
+| GET | `/api/timeline/match/<hash>` | A stored raw map-matcher request and reply. |
+| GET/POST/DELETE | `/api/timeline/overrides` | Corrections later runs honour. |
 | GET, POST | `/api/geofences` | List (with who's inside) or create a place. |
 | PUT, DELETE | `/api/geofences/{id}` | Update or delete a place. |
 | GET | `/api/events?limit&kind` | Recent activity. |

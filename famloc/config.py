@@ -73,6 +73,9 @@ class Config:
 
     # Geocoding (search box). Only typed queries / explicit "what's here" are sent.
     nominatim_url: str = "https://nominatim.openstreetmap.org"
+    # Timeline: a local Valhalla server for map matching (roads, distances). Blank = no matching
+    # (stops and modes still work; roads are not named). Places/rail come from data/osm/*.sqlite.
+    valhalla_url: str = ""
     thunderforest_key: str = ""  # optional; enables the "Transport (Thunderforest)" base map
 
     # Optional "Apps" menu in the top bar linking to your other apps: [{name, url}] (empty = no menu)

@@ -16,7 +16,7 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, analysis, config, db, geocode
+from . import __version__, analysis, config, db, geocode, timeline
 from .alerts import COUNTERS as ALERT_COUNTERS, lan_url, public_url
 
 log = logging.getLogger("famloc.web")
@@ -34,7 +34,8 @@ _fails: dict[str, list[float]] = defaultdict(list)
 VIEWER_PATH = re.compile(r"^/v/([A-Za-z0-9_-]{16,64})(/.*)?$")
 VIEWER_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET", r"^/api/auth/state$"), ("GET", r"^/api/devices$"), ("GET", r"^/api/points$"),
-    ("GET", r"^/api/range$"), ("GET", r"^/api/analysis$"), ("GET", r"^/api/people$"),
+    ("GET", r"^/api/range$"), ("GET", r"^/api/analysis$"), ("GET", r"^/api/timeline$"),
+    ("GET", r"^/api/people$"),
     ("GET", r"^/api/geofences$"), ("POST", r"^/api/geofences$"), ("PUT", r"^/api/geofences/\d+$"),
     ("DELETE", r"^/api/geofences/\d+$"), ("GET", r"^/api/events$"), ("GET", r"^/api/status$"),
     ("GET", r"^/api/geocode$"), ("GET", r"^/api/reverse$"), ("POST", r"^/api/client-error$"),
@@ -346,6 +347,79 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
         if v and device not in viewer_devices(v):
             raise HTTPException(404, "no such device")
         return analysis.summary(device, start, end, cfg.stay_radius_m, cfg.stay_min_minutes)
+
+    # ------------------------------------------------------------- timeline
+    @app.get("/api/timeline")
+    def get_timeline(request: Request, device: str = "", person: str = "", start: float = 0, end: float = 0,
+                     hours: float = 0, run: int = 0, reprocess: bool = False, geometry: bool = True):
+        """Stops, moves, modes and roads for one device or person. Every setting in
+        timeline.DEFAULTS can be passed as a query parameter (min_stop_seconds=90, match=0...).
+        geometry=0 leaves out the map lines and raw fixes (they are always stored with the run)."""
+        v = viewer_of(request)
+        allowed = viewer_devices(v) if v else None
+        if run:
+            if v:
+                raise HTTPException(404, "no such run")
+            res = timeline.stored_run(run)
+            if not res:
+                raise HTTPException(404, "no such run")
+            return res if geometry else timeline.strip_geometry(res)
+        now = time.time()
+        end = end or now
+        start = start or end - (hours or 24) * 3600
+        if not (0 < end - start <= 31 * 86400):
+            raise HTTPException(400, "window must be between 0 and 31 days")
+        try:
+            dev, owner, others = timeline.resolve(device, person, allowed, start, end)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        params = {k: request.query_params[k] for k in timeline.DEFAULTS if k in request.query_params}
+        res = timeline.run(dev, start, end, params, reprocess=reprocess, owner=owner, others=others,
+                           viewer_id=v["id"] if v else None, valhalla_url=cfg.valhalla_url)
+        return res if geometry else timeline.strip_geometry(res)
+
+    @app.get("/api/timeline/runs")
+    def timeline_runs(device: str, limit: int = 50):
+        return timeline.list_runs(device, max(1, min(limit, 500)))
+
+    @app.get("/api/timeline/match/{req_hash}")
+    def timeline_match(req_hash: str):
+        m = timeline.stored_match(req_hash)
+        if not m:
+            raise HTTPException(404, "no such matcher reply")
+        return m
+
+    @app.get("/api/timeline/overrides")
+    def timeline_overrides(device: str = ""):
+        if device:
+            return db.q("SELECT * FROM timeline_overrides WHERE device_id=? ORDER BY start", (device,))
+        return db.q("SELECT * FROM timeline_overrides ORDER BY start")
+
+    @app.post("/api/timeline/overrides")
+    def add_timeline_override(body: dict = Body(...)):
+        """A correction later runs honour: no_match (ignore matched roads in [start,end]),
+        mode (value car/walk/train/unknown), not_stop, label (value = place name)."""
+        act = body.get("action")
+        if act not in timeline.OVERRIDE_ACTIONS:
+            raise HTTPException(400, f"action must be one of {sorted(timeline.OVERRIDE_ACTIONS)}")
+        if act == "mode" and body.get("value") not in ("car", "walk", "train", "unknown"):
+            raise HTTPException(400, "mode value must be car, walk, train or unknown")
+        if act == "label" and not str(body.get("value") or "").strip():
+            raise HTTPException(400, "label needs a value")
+        try:
+            s, e = float(body["start"]), float(body["end"])
+        except (KeyError, TypeError, ValueError) as ex:
+            raise HTTPException(400, "start and end (unix seconds) are required") from ex
+        if not db.q1("SELECT id FROM devices WHERE id=?", (body.get("device_id"),)) or e < s:
+            raise HTTPException(400, "need a known device_id and end >= start")
+        cur = db.x("INSERT INTO timeline_overrides(device_id,start,end,action,value,note,created) VALUES(?,?,?,?,?,?,?)",
+                   (body["device_id"], s, e, act, body.get("value"), body.get("note"), time.time()))
+        return {"ok": True, "id": cur.lastrowid}
+
+    @app.delete("/api/timeline/overrides/{oid}")
+    def del_timeline_override(oid: int):
+        db.x("DELETE FROM timeline_overrides WHERE id=?", (oid,))
+        return {"ok": True}
 
     # ------------------------------------------------------------- geofences
     # Each user page has its own places (viewer_id); the main page's are viewer_id NULL. Neither side

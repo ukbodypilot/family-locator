@@ -138,6 +138,8 @@ def init() -> None:
     x("DELETE FROM viewers WHERE auto_owner IS NOT NULL AND id NOT IN "
       "(SELECT MIN(id) FROM viewers WHERE auto_owner IS NOT NULL GROUP BY auto_owner)")
     x("CREATE UNIQUE INDEX IF NOT EXISTS viewers_auto ON viewers(auto_owner) WHERE auto_owner IS NOT NULL")
+    from . import timeline  # its own tables (stored runs, matcher replies, corrections)
+    timeline.init()
     try:
         DB_PATH.chmod(0o600)
     except OSError:

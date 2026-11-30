@@ -221,9 +221,12 @@ const L_rail = L.tileLayer("https://{s}.tiles.openrailwaymap.org/standard/{z}/{x
   attribution: 'Railways &copy; <a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> (CC-BY-SA)' });
 /* Speed colouring is a switch, not drawn content: its presence on the map turns it on. */
 const L_speed = L.layerGroup();
+const L_tl = L.layerGroup();   // timeline: map-matched routes by mode + labelled stops (see loadTimelineLayer)
+const L_tlraw = L.layerGroup(); // the same timeline run's raw fixes, to compare with the matched routes
 const OVER = {
   "People and items": L_people, "Tracks": L_tracks, "Tracks coloured by speed": L_speed, "Accuracy circles": L_acc, "Every device separately": L_devices,
   "Every fix as a dot": L_points, "Heatmap": L_heat, "Stays (from Insights)": L_stays, "Places": L_places, "Photo locations": L_photos, "Railways (OpenRailwayMap)": L_rail,
+  "Timeline: routes by mode + stops": L_tl, "Timeline: raw fixes under the routes": L_tlraw,
 };
 // The heatmap draws onto a canvas sized to the map; with a 0-size map (page still hidden, panel
 // animating) leaflet-heat's getImageData throws and, at load time, killed the whole app.
@@ -580,7 +583,66 @@ async function loadPoints() {
   computeRuns(); drawLanes(); buildPhotos(); syncSliders(); render(true);
   if (S.firstFit) { S.firstFit = false; requestAnimationFrame(() => { map.invalidateSize(); fitAll(); }); }
   if (!$("#tab-insights").classList.contains("hidden")) loadInsights();
+  if (map.hasLayer(L_tl) || map.hasLayer(L_tlraw)) loadTimelineLayer();
 }
+
+/* ---------------- timeline overlay ----------------
+   /api/timeline per person on the map: matched route lines coloured by mode (dashed where the route
+   or mode is uncertain; raw fix-to-fix lines where nothing was matched) and a marker per stop with
+   its label. The server stores every run, so redrawing the same window is cheap. */
+const TL_COL = { car: "#29b6f6", walk: "#66bb6a", train: "#ff7043", vehicle: "#bdbdbd", unknown: "#9e9e9e" };
+const TL_MAX_S = 31 * 86400;
+let tlBusy = false, tlLast = 0;
+async function loadTimelineLayer() {
+  if (tlBusy || !(map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) return;
+  if (S.end - S.start > TL_MAX_S) { L_tl.clearLayers(); L_tlraw.clearLayers(); toast("The timeline covers up to 31 days: choose a shorter range.", 4000); return; }
+  tlBusy = true; tlLast = now();
+  try {
+    const ppl = S.people.filter(personOn).filter((p) => p.carried.length);
+    const res = await Promise.all(ppl.map((p) => api(`/api/timeline?person=${encodeURIComponent(p.name)}&start=${S.start}&end=${S.end}`, { timeout: 120000 })
+      .then((r) => [p, r]).catch((e) => [p, { error: e.message }])));
+    L_tl.clearLayers(); L_tlraw.clearLayers();
+    for (const [p, r] of res) if (!r.error) drawTimeline(p, r);
+  } finally { tlBusy = false; }
+}
+function drawTimeline(p, r) {
+  const today = new Date().toDateString();
+  const hm = (ts) => { const d = new Date(ts * 1000); return (d.toDateString() === today ? "" : d.toLocaleDateString([], { weekday: "short" }) + " ") + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
+  const conf = (c) => (c && c !== "high" ? ` <span class="muted">(${esc(c)} confidence)</span>` : "");
+  for (const s of r.segments) {
+    if (s.type === "stop") {
+      const pl = s.place || {};
+      const html = `<b>${esc(pl.name)}</b>${conf(pl.confidence)}<br>${esc(p.display)}: ${hm(s.start)}–${hm(s.end)} (${dur(s.duration_s / 60)})${conf(s.confidence)}`
+        + `<br><span class="muted">${esc({ saved_place: "saved place", osm_poi: "map (OSM)", address: "nearest address", street: "nearest road", coordinates: "no map data", set_by_hand: "set by hand" }[pl.method] || pl.method)}`
+        + `${pl.category ? " · " + esc(pl.category.split("=").pop().replace(/_/g, " ")) : ""}${pl.address ? " · " + esc(pl.address) : ""}</span>`
+        + (s.notable || []).map((n) => `<br>⚠ ${esc(n)}`).join("");
+      L.circleMarker(s.centroid, { radius: Math.min(16, 6 + Math.sqrt(s.duration_s / 60) / 1.5), color: "#fff", weight: 2, fillColor: p.color, fillOpacity: s.confidence === "low" ? 0.35 : 0.85, dashArray: s.confidence === "low" ? "3 3" : null })
+        .bindTooltip(`${esc(pl.name)} · ${dur(s.duration_s / 60)}`).bindPopup(html).addTo(L_tl);
+      continue;
+    }
+    for (const l of s.legs || []) {
+      const matched = l.geometry && l.geometry.length > 1;
+      const line = matched ? l.geometry : (l.raw || []).map((x) => [x[1], x[2]]);
+      if (line.length < 2) continue;
+      const unsure = l.confidence === "low" || l.route_confidence === "low" || !matched;
+      const roads = (l.roads || []).filter((x) => x.distance_m >= 200).map((x) => `${esc(x.road)} ${(x.distance_m / 1609.344).toFixed(1)} mi${x.confidence === "low" ? " (?)" : ""}`).join(" → ");
+      const html = `<b>${esc(l.mode)}</b>${conf(l.confidence)} · ${(l.distance_m / 1609.344).toFixed(1)} mi · ${hm(l.start)}–${hm(l.end)}`
+        + (l.max_kmh ? `<br>avg ${MPH(l.avg_kmh || 0)} mph, max ${MPH(l.max_kmh)} mph` : "")
+        + (l.train ? `<br>${esc([l.train.line, l.train.from_station && `${l.train.from_station} → ${l.train.to_station || "?"}`].filter(Boolean).join(" · "))}` : "")
+        + (roads ? `<br>${roads}` : "") + (l.route_note ? `<br><span class="muted">${esc(l.route_note)}</span>` : "")
+        + (matched ? "" : `<br><span class="muted">straight lines between fixes (not matched to roads)</span>`);
+      const raw = (l.raw || []);
+      if (raw.length > 1) {   // raw layer: the fixes this leg was built from, thin white, dots = fixes
+        L.polyline(raw.map((x) => [x[1], x[2]]), { color: "#fff", weight: 1.5, opacity: 0.8, dashArray: "2 4", interactive: false }).addTo(L_tlraw);
+        for (const x of raw) L.circleMarker([x[1], x[2]], { radius: 3, color: "#fff", weight: 1, fillColor: TL_COL[l.mode] || TL_COL.unknown, fillOpacity: 1, pane: "dotsPane", renderer: dotsR })
+          .bindTooltip(`${hm(x[0])} · ±${Math.round(x[3])} m${x[4] ? " · " + esc(x[4]) : ""}`).addTo(L_tlraw);
+      }
+      L.polyline(line, { color: "#000", weight: 7, opacity: 0.35, interactive: false }).addTo(L_tl);
+      L.polyline(line, { color: TL_COL[l.mode] || TL_COL.unknown, weight: 4, opacity: 0.95, dashArray: unsure ? "6 6" : null }).bindPopup(html).addTo(L_tl);
+    }
+  }
+}
+map.on("overlayadd", (e) => { if (e.layer === L_tl || e.layer === L_tlraw) loadTimelineLayer(); });
 function fitAll() {
   const ll = [];
   for (const p of S.people.filter(personOn)) { const pos = personPos(p); if (pos) ll.push([pos.p[1], pos.p[2]]); }
@@ -1731,6 +1793,7 @@ async function start() {
   // Judge by the wall clock, not by counting ticks: timers are throttled or paused while the PC sleeps
   // or the tab is in the background, so after a wake the first tick refreshes straight away.
   setInterval(() => { if (now() - S.lastRefresh >= 30) liveRefresh("tick"); else updateBanner(); }, 10000);
+  setInterval(() => { if (S.preset === "live" && (map.hasLayer(L_tl) || map.hasLayer(L_tlraw)) && now() - tlLast >= 120) loadTimelineLayer(); }, 30000);
   addEventListener("online", () => liveRefresh("online"));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { liveRefresh("visible"); loadStatus().catch(() => {}); } });
   addEventListener("focus", () => liveRefresh("focus"));

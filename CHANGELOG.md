@@ -4,6 +4,19 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Timeline** (`/api/timeline`, map layer "Timeline: routes by mode + stops", docs/timeline.md): a
+  device's or person's fixes as stops and travel. Stops by accuracy-scaled clustering, not dwell time
+  (2-minute stops count; jitter and pottering about don't split them). Places named from saved places,
+  then a local OpenStreetMap extract (businesses, addresses, `tools/osm_extract.py`). Travel cut into
+  walk / car / train / unknown runs; car and walk map-matched with a local Valhalla (Meili) into named
+  roads with distances; trains labelled with line and stations. Every item carries a confidence and
+  reasons; low ones are flagged, not dropped. Raw fixes are untouched; every run (with its settings and
+  data versions) and every matcher reply is stored, can be re-processed with other settings, and
+  corrections (`timeline_overrides`: no_match, mode, not_stop, label) apply to later runs.
+- **Map layer "Timeline: raw fixes under the routes"**: each leg's own fixes (dots, coloured by mode, with
+  time and accuracy) and their fix-to-fix line, from the same stored run, to compare with the matched route.
+- `deploy/famloc-valhalla.service`: the local Valhalla server as a user unit (podman, 127.0.0.1:8002).
+
 ## [2.3.0] -- 2026-11-28
 
 - **Fixes slider** (fix confidence) next to Speed and Trail: how accurate a fix must be to join the

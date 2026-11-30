@@ -1,0 +1,20 @@
+# Local Valhalla map matcher for the timeline (docs/timeline.md). User unit, like family-locator.
+# Tiles are built once (see docs/timeline.md), then served read-only from %h/valhalla/custom_files.
+# Install: cp deploy/famloc-valhalla.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#          systemctl --user enable --now famloc-valhalla
+# Then set valhalla_url = "http://127.0.0.1:8002" in data/config.toml and restart family-locator.
+[Unit]
+Description=Valhalla map matcher for family-locator's timeline
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f famloc-valhalla
+ExecStart=/usr/bin/podman run --rm --name famloc-valhalla -p 127.0.0.1:8002:8002 \
+  -v %h/valhalla/custom_files:/custom_files:Z \
+  -e use_tiles_ignore_pbf=True -e serve_tiles=True -e force_rebuild=False -e server_threads=2 \
+  ghcr.io/valhalla/valhalla-scripted:latest
+ExecStop=/usr/bin/podman stop -t 10 famloc-valhalla
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
