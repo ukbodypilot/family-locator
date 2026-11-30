@@ -4,6 +4,9 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.2.2] -- 2026-11-30
+
+
 - Hiding or showing a person takes their timeline routes off or puts them back at once (they used to
   stay until the next fetch, up to 2 minutes later); a person shown again whose timeline wasn't loaded
   is fetched. Page only.
