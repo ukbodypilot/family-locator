@@ -972,10 +972,11 @@ function render(full = false) {
   /* The line joins only good fixes. A rough one (worse than the Fixes slider, default ROUGH_ACC: Wi-Fi/cell-tower guesses) is
      shown as a small ring on its own instead of being joined in, so a scatter of rough fixes reads
      as points rather than spaghetti. Click either for the fix and its accuracy circle. */
-  /* The heatmap is "where time was spent over the whole range": every fix of the person's main
-     device (an AirPod or Watch copies the phone's fixes, so only one device each), whatever the
-     playback position and trail. */
-  const heatAll = (d) => { if (d) for (const p of S.data[d.id] || []) heat.push([p[1], p[2], 0.5]); };
+  /* The heatmap is "where time was spent" over the trail: the fixes of the person's main device (an
+     AirPod or Watch copies the phone's fixes, so only one device each) from the start of the trail
+     up to the moment on show. Trail at the far right = the whole range up to that moment. */
+  // the same stretch of time as the tracks: from the start of the trail up to the moment on show
+  const heatAll = (d) => { if (d) for (const p of S.data[d.id] || []) if (p[0] >= from && p[0] <= S.t) heat.push([p[1], p[2], 0.5]); };
   const drawTrack = (d, color, opts = {}) => {
     const a = S.data[d.id]; if (!a || !a.length) return;
     const i1 = idxAt(a, S.t); if (i1 < 0) return;
