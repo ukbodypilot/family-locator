@@ -2013,9 +2013,17 @@ def narrate(res: dict) -> str:
 
 # ----------------------------------------------------------------------------- stored runs
 
+COMPOSE_OVER_S = 36 * 3600
+
+
 def run(device_id: str, t0: float, t1: float, params: dict | None = None, *, reprocess: bool = False,
         store: bool = True, **kw) -> dict:
-    """build(), but reuse a stored run when nothing it depends on has changed, and store new ones."""
+    """build(), but reuse a stored run when nothing it depends on has changed, and store new ones.
+    Windows longer than a day and a half are put together from whole local days, each stored on its
+    own: a finished day never changes, so a two-week map costs one day's work (today's)."""
+    if t1 - t0 > COMPOSE_OVER_S and not kw.pop("_part", False):
+        return _composed(device_id, t0, t1, params, reprocess=reprocess, store=store, **kw)
+    kw.pop("_part", None)
     P = {**DEFAULTS, **{k: v for k, v in (params or {}).items() if k in DEFAULTS and v is not None}}
     ph = _hash({"P": P, "viewer": kw.get("viewer_id"), "route": kw.get("include_route", True),
                 "others": kw.get("others") if P.get("fuse") else None})
@@ -2036,6 +2044,50 @@ def run(device_id: str, t0: float, t1: float, params: dict | None = None, *, rep
         _store(device_id, t0, t1, ph, inputs, vers, res)
     res["cached"] = False
     return res
+
+
+def _composed(device_id, t0, t1, params, *, reprocess, store, **kw) -> dict:
+    from datetime import timedelta
+    mid = db.q1("SELECT lat, lon FROM points WHERE device_id=? AND ts<=? ORDER BY ts DESC LIMIT 1",
+                (device_id, (t0 + t1) / 2)) or db.q1("SELECT lat, lon FROM points WHERE device_id=? "
+                                                     "ORDER BY ts LIMIT 1", (device_id,))
+    tz = _zone_at(mid["lat"], mid["lon"]) if mid else None
+    start = datetime.fromtimestamp(t0, tz) if tz else datetime.fromtimestamp(t0).astimezone()
+    day = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    pieces = []
+    while day.timestamp() < t1:
+        nxt = (day + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        pieces.append((day.timestamp(), min(nxt.timestamp(), t1)))
+        day = nxt
+    parts = [run(device_id, a, b, params, reprocess=reprocess, store=store, _part=True, **kw) for a, b in pieces]
+    segs: list[dict] = []
+    for part in parts:
+        for sg in part["segments"]:
+            if sg["end"] < t0:
+                continue
+            if segs and sg["type"] == "stop" and segs[-1]["type"] == "stop" and (
+                    haversine_m(*segs[-1]["centroid"], *sg["centroid"]) <= 150
+                    or segs[-1]["place"].get("name") == sg["place"].get("name")):
+                prev = dict(segs[-1])          # one stop across midnight
+                prev.update(end=sg["end"], points=prev["points"] + sg["points"],
+                            duration_s=round(sg["end"] - prev["start"]), still_there=sg.get("still_there", False))
+                segs[-1] = prev
+                continue
+            segs.append(sg)
+    _tz_local.tz = tz
+    res = dict(parts[-1])
+    res.update(segments=segs, t0=t0, t1=t1, start=_iso(t0), end=_iso(t1),
+               timezone=str(tz or _server_zone()), parts=[p.get("run_id") for p in parts],
+               cached=all(p.get("cached") for p in parts), run_id=None)
+    res["input"] = dict(res.get("input") or {}, points_in_window=sum((p.get("input") or {}).get("points_in_window", 0)
+                                                                    for p in parts))
+    res["summary"] = narrate(res)
+    return res
+
+
+def job(device_id: str, t0: float, t1: float, params: dict | None, kw: dict) -> dict:
+    """run() in a worker process: the web server never waits on rail fitting."""
+    return run(device_id, t0, t1, params, **kw)
 
 
 def _store(device_id, t0, t1, ph, inputs, vers, res) -> None:

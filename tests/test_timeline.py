@@ -129,8 +129,12 @@ def test_live_runs_replace_each_other():
     tl.run(dev, now - 7100, now + 1)
     rows = db.q("SELECT live FROM timeline_runs WHERE device_id=?", (dev,))
     assert rows == [{"live": 1}]
-    tl.run(dev, now - 9 * 86400, now + 2)          # a much longer live window is kept beside it
-    assert len(db.q("SELECT id FROM timeline_runs WHERE device_id=?", (dev,))) == 2
+    long = tl.run(dev, now - 9 * 86400, now + 2)   # a long window is made of stored whole days...
+    assert len(long["parts"]) >= 9
+    days = db.q("SELECT t0, t1, live FROM timeline_runs WHERE device_id=? ORDER BY t0", (dev,))
+    assert sum(1 for d in days if not d["live"]) >= 8 and any(d["t1"] - d["t0"] < 4 * 3600 for d in days)
+    again = tl.run(dev, now - 9 * 86400 + 60, now + 3)   # ...so a slid window reuses the finished days
+    assert sum(1 for x in again["parts"] if x in long["parts"]) >= 8
 
 
 def test_collapse_roads_names_distances_and_direction():

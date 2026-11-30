@@ -374,9 +374,29 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
         except LookupError as e:
             raise HTTPException(404, str(e)) from e
         params = {k: request.query_params[k] for k in timeline.DEFAULTS if k in request.query_params}
-        res = timeline.run(dev, start, end, params, reprocess=reprocess, owner=owner, others=others,
-                           viewer_id=v["id"] if v else None, valhalla_url=cfg.valhalla_url)
+        kw = dict(reprocess=reprocess, owner=owner, others=others, viewer_id=v["id"] if v else None,
+                  valhalla_url=cfg.valhalla_url)
+        res = _timeline_job(dev, start, end, params, kw)
         return res if geometry else timeline.strip_geometry(res)
+
+    # Timelines are CPU work (map matching, rail fitting): one worker process does them, so loading
+    # tracks and positions never waits behind a long one. Recreated if it ever dies.
+    _pool: dict = {}
+
+    def _timeline_job(dev, start, end, params, kw):
+        import concurrent.futures as cf
+        import multiprocessing as mp
+        for attempt in (1, 2):
+            if "p" not in _pool:
+                _pool["p"] = cf.ProcessPoolExecutor(max_workers=1, mp_context=mp.get_context("spawn"))
+            try:
+                return _pool["p"].submit(timeline.job, dev, start, end, params, kw).result(timeout=170)
+            except cf.process.BrokenProcessPool:
+                _pool.pop("p", None)
+                if attempt == 2:
+                    raise
+            except cf.TimeoutError as e:
+                raise HTTPException(504, "the timeline took too long; try a shorter window") from e
 
     @app.get("/api/timeline/runs")
     def timeline_runs(device: str, limit: int = 50):

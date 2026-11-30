@@ -4,6 +4,13 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Long timelines are fast**: a window over a day and a half is put together from whole local days
+  (in the person's time zone), each stored on its own, so a two-week map reuses every finished day and
+  only works out today (0.1-0.3 s warm instead of minutes for a trip full of trains). Stops across
+  midnight are joined.
+- **Timeline work runs in its own process**, so loading tracks and positions never waits behind a long
+  timeline (it used to hold the whole page up).
+
 ## [3.1.0] -- 2026-11-30
 
 
