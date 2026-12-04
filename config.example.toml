@@ -3,6 +3,9 @@
 # changed in the app, where they apply immediately.
 
 port = 8790
+# true: visitors on the home network or Tailscale need no password (anyone on your Wi-Fi
+# can then see everything). Tunnel visitors always need it.
+lan_no_login = false
 
 # Optional "Apps" menu in the top bar, linking to your other apps (leave out for none):
 # apps = [{ name = "Radio gateway", url = "http://192.0.2.10:8080/" },

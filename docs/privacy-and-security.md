@@ -56,7 +56,8 @@ bundled with the app.
 
 ## Who can get in
 
-- **On the home network:** the page password.
+- **On the home network:** the page password, unless you set `lan_no_login = true`, which lets
+  home-network and Tailscale visitors straight in.
 - **From outside:** only through the radio gateway's tunnel, which needs the gateway login and
   then the page password. See [Phone access](phone-access.md).
 - **Login throttling:** after 5 wrong passwords from one address, logins from it are refused for

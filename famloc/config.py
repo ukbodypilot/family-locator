@@ -17,6 +17,7 @@ class Config:
     # Web
     host: str = "0.0.0.0"
     port: int = 8790
+    lan_no_login: bool = False  # home network + Tailscale visitors need no password
     public_url: str = ""  # fixed public link for emails; blank = discover the gateway's Cloudflare tunnel
     tunnel_metrics_url: str = "http://127.0.0.1:20241/quicktunnel"  # cloudflared reports its quick-tunnel host here
     proxy_prefix: str = "/family/"  # path the radio-gateway proxies to this app

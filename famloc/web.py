@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -11,6 +12,7 @@ import secrets
 import time
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -138,6 +140,39 @@ def _client_ip(req: Request) -> str:
     return host
 
 
+# LAN + Tailscale. Loopback is deliberately absent: a tunnel request that lost its visitor
+# address would arrive as 127.0.0.1, and that must never count as home.
+HOME_NETS = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10")]
+
+
+def _home_request(req: Request) -> bool:
+    """A visitor on the home network or Tailscale who may skip the password (lan_no_login).
+
+    Without a cookie nothing else stops another web page driving the app, so also require an
+    address-like Host (blocks DNS rebinding) and, when the browser sends Origin, that it matches."""
+    try:
+        a = ipaddress.ip_address(_client_ip(req))
+    except ValueError:
+        return False
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if not any(a in n for n in HOME_NETS):
+        return False
+    host = req.headers.get("host", "").lower()
+    name = urlsplit(f"//{host}").hostname or ""
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        if "." in name and not name.endswith((".local", ".lan", ".ts.net")):
+            return False
+    origin = req.headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != host:
+        # the gateway proxy sends no Origin; it does its own cross-site check
+        return False
+    return req.headers.get("sec-fetch-site", "") != "cross-site" or req.method == "GET" and req.url.path == "/"
+
+
 def _throttled(ip: str) -> bool:
     now = time.time()
     _fails[ip] = [t for t in _fails[ip] if now - t < 300]
@@ -160,7 +195,7 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
             return await _viewer_request(request, call_next, m.group(1), m.group(2) or "")
         if p in OPEN_PATHS or p.startswith("/static/"):
             return await call_next(request)
-        if not _authed(request):
+        if not (_authed(request) or (cfg.lan_no_login and _home_request(request))):
             return JSONResponse({"error": "auth required"}, status_code=401)
         return await call_next(request)
 
@@ -207,7 +242,8 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
         if v:
             return {"password_set": True, "authed": True, "version": __version__,
                     "viewer": {k: v[k] for k in ("name", "people", "email", "digest", "digest_hour")}}
-        return {"password_set": _password_set(), "authed": _authed(request), "version": __version__}
+        return {"password_set": _password_set(), "authed": _authed(request) or (cfg.lan_no_login and _home_request(request)),
+                "version": __version__}
 
     @app.post("/api/auth/setup")
     def auth_setup(response: Response, body: dict = Body(...)):

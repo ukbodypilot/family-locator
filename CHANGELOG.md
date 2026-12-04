@@ -4,6 +4,9 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- Optional `lan_no_login`: home-network and Tailscale visitors need no password. Off by default;
+  outside visitors still need it.
+
 ## [3.2.3] -- 2026-11-30
 
 
