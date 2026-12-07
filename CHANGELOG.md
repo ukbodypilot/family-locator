@@ -4,6 +4,12 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.2.4] -- 2026-12-06
+
+- Timeline: two stops named after the same business are joined only when little happened between
+  them (under 300 m travelled, centres under 150 m apart). A business outline can be a golf course,
+  park or campus: two real stops inside one, with a walk between them, became a single stop and the
+  walk vanished from the route. Stored timelines recompute (algorithm version 22).
 - Optional `lan_no_login`: home-network and Tailscale visitors need no password. Off by default;
   outside visitors still need it.
 
