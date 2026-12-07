@@ -345,6 +345,26 @@ def test_cardinal_rules():
     assert tl._pretty_ref("SR 73") == "CA-73" and tl._pretty_ref("I 405") == "I-405"
 
 
+def test_same_business_with_a_real_walk_between_stays_two_stops():
+    """Two stops inside one big outline (a golf course) with a 0.8 mi walk between: not one visit."""
+    course = {"name": "Golf Course", "method": "business", "confidence": "high"}
+
+    def stop(t0, t1, c):
+        return {"type": "stop", "start": t0, "end": t1, "points": 5, "centroid": c, "place": dict(course),
+                "reasons": [], "sources": {"GPS": 5}}
+
+    def move(t0, t1, dist, straight):
+        return {"type": "move", "start": t0, "end": t1, "points": 17, "distance_m": dist,
+                "straight_line_m": straight}
+    a, b = (33.59861, -117.73056), (33.5993, -117.7281)          # ~240 m apart
+    walked = [stop(0, 240, a), move(240, 1260, 1290, 240), stop(1260, 1680, b)]
+    assert [s["type"] for s in tl._merge_same_place(walked, tl.DEFAULTS)] == ["stop", "move", "stop"]
+    near = (33.59870, -117.73050)                                   # ~12 m: split by jitter
+    jitter = [stop(0, 240, a), move(240, 400, 40, 12), stop(400, 900, near)]
+    out = tl._merge_same_place(jitter, tl.DEFAULTS)
+    assert len(out) == 1 and out[0]["end"] == 900
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

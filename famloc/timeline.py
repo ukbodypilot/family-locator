@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "21"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "22"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -1812,7 +1812,11 @@ def _merge_same_place(segs: list[dict], P: dict) -> list[dict]:
             mv, nx = segs[i + 1], segs[i + 2]
             g1, g2 = s["place"].get("geofence_id"), nx["place"].get("geofence_id")
             p1, p2 = s["place"], nx["place"]
-            same_poi = (p1.get("method") == p2.get("method") == "business" and p1["name"] == p2["name"])
+            # same business: only when little happened between. A business can be a golf course, park
+            # or campus whose outline holds two real stops with a real walk between them.
+            same_poi = (p1.get("method") == p2.get("method") == "business" and p1["name"] == p2["name"]
+                        and mv["distance_m"] <= 300
+                        and haversine_m(*s["centroid"], *nx["centroid"]) <= 150)
             same_fence = (g1 is not None and g1 == g2 or same_poi) and mv["end"] - mv["start"] <= 1800 and \
                 mv["straight_line_m"] <= 500
             tiny = (mv["distance_m"] < 100 and mv["end"] - mv["start"] <= 1800 and
