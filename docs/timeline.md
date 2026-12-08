@@ -36,7 +36,8 @@ by jitter become one. Tight Wi-Fi fixes count as evidence of being indoors.
 3. the nearest street address from the extract; then the nearest named road; then coordinates.
 
 **Travel** is cut into runs of one mode from the speeds between fixes: walk (under 7 km/h), vehicle
-(over 25 km/h), and in between "unknown" (bike, a run, or slow traffic). A vehicle run is a **train** when
+(over 25 km/h), and in between "unknown" (bike, a run, or slow traffic). Slow stretches and short pauses (a red light, under
+3 min) between driving count as part of the drive. A vehicle run is a **train** when
 most of its fixes lie on a railway and it stops only at stations (or goes faster than any road); the line
 and stations come from the extract. Without map data for the area it says "car or train", not a guess.
 A train leg is then fitted to the railway: the route runs along the identified line's tracks from the
@@ -46,7 +47,9 @@ that don't share a node (at stations, or where two regional extracts meet) are j
 
 **Roads.** Car and walk runs are map-matched with [Valhalla](https://github.com/valhalla/valhalla)'s
 Meili HMM matcher, which routes between fixes on the road network (Find My fixes are about a minute
-apart, 2 km at freeway speed), with tight tolerances for cars and loose ones for walking. The matched
+apart, 2 km at freeway speed), with tight tolerances for cars and loose ones for walking. A drive left
+with a "no road route" gap is matched again with a wider search radius (`car_retry_radius_m`, 50 m
+against the usual 35 m), and the retry is kept only if it has fewer gaps and fits the fixes no worse. The matched
 path is collapsed into named roads with the distance on each ("CA-73 N 12.0 mi → Fairview Rd 4.1 mi");
 pieces under 200 m fold into their neighbours. Numbered US highways get a signed direction.
 

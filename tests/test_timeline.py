@@ -365,6 +365,29 @@ def test_same_business_with_a_real_walk_between_stays_two_stops():
     assert len(out) == 1 and out[0]["end"] == 900
 
 
+
+def test_red_light_between_driving_and_slow_driving_stays_one_drive():
+    """Drive, sit 80 s at a light, then crawl round a pickup loop: one drive, not car/walk/unknown
+    (the slow part was left unmatched and drawn as straight lines)."""
+    pts, t, lat = [], T0, 33.59
+    def fix(dlat, dt_):
+        nonlocal t, lat
+        t += dt_; lat += dlat
+        pts.append({"ts": t, "lat": lat, "lon": -117.72, "acc": 8, "rough": False})
+    fix(0, 0)
+    for _ in range(5):
+        fix(-0.006, 60)          # ~670 m/min, 40 km/h
+    for _ in range(2):
+        fix(0.00001, 40)         # stopped at the light
+    for _ in range(5):
+        fix(0.0019, 60)          # ~210 m/min, 13 km/h: slow for a car, fast for a walk
+    runs = tl.split_modes(pts, tl.DEFAULTS)
+    assert [r["cls"] for r in runs] == ["vehicle"], [r["cls"] for r in runs]
+    # a real walk after parking (longer than min_walk_run_s) still splits
+    pts2 = pts[:6] + [{**pts[5], "ts": pts[5]["ts"] + 60 * k, "lat": pts[5]["lat"] + 0.0007 * k} for k in range(1, 6)]
+    assert [r["cls"] for r in tl.split_modes(pts2, tl.DEFAULTS)] == ["vehicle", "walk"]
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

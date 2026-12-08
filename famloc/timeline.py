@@ -35,7 +35,7 @@ from . import __version__, db
 from .alerts import haversine_m
 from .config import DATA_DIR
 
-ALGO_VERSION = "22"   # bump when output changes, so stored runs are recomputed
+ALGO_VERSION = "23"   # bump when output changes, so stored runs are recomputed
 OSM_DIR = DATA_DIR / "osm"
 KMH = 3.6
 MI = 1609.344
@@ -64,6 +64,11 @@ DEFAULTS: dict = {
     # map matching (Valhalla Meili)
     "match": True,
     "car_search_radius_m": 35.0, "car_gps_accuracy_m": 10.0, "car_breakage_m": 10000.0,
+    # a drive whose match has a "no road route" gap is matched again with this radius: 35 m left a
+    # fix at a junction just short of the road being turned from (Aliso Creek Rd at Argonaut) and the
+    # matcher took a parallel road and a car park. Not the default: 50 m everywhere moved good routes
+    # onto side roads and turned a short train ride into a drive
+    "car_retry_radius_m": 50.0,
     "walk_search_radius_m": 60.0, "walk_gps_accuracy_m": 25.0, "walk_breakage_m": 2000.0,
     "walk_max_acc_for_roads_m": 30.0,
     "road_min_m": 200.0,          # road pieces shorter than this fold into their neighbours
@@ -804,6 +809,12 @@ def split_modes(pts: list[dict], P: dict) -> list[dict]:
             elif r["cls"] == "walk" and dur(r) < P["min_walk_run_s"] and nb and all(x == "vehicle" for x in nb):
                 r["cls"] = "vehicle"
                 changed = True
+            elif (r["cls"] == "walk" and dur(r) < P["min_walk_run_s"] and len(nb) == 2
+                  and "vehicle" in nb and set(nb) <= {"vehicle", "slow"}):
+                # a short pause (a red light) between driving and slow driving (a school pickup loop):
+                # traffic too, so the slow part then joins the drive instead of being left unmatched
+                r["cls"] = "vehicle"
+                changed = True
             elif r["cls"] == "slow" and "walk" in nb and dur(r) < P["min_walk_run_s"]:
                 r["cls"] = "walk"
                 changed = True
@@ -1051,7 +1062,26 @@ def _trim_geometry(shape, edges, e0, e1, m0, m1) -> list[list[float]]:
 
 
 def match_run(pts: list[dict], mode: str, P: dict, matcher: Matcher) -> dict:
-    """Map-match one single-mode run on the road network. Long runs go in chunks."""
+    """Map-match one single-mode run on the road network. A drive left with a "no road route" gap
+    is tried again with a wider search radius, and the retry kept only if it has fewer gaps and
+    the fixes sit no worse on it."""
+    res = _match_once(pts, mode, P, matcher)
+    if mode != "car" or res.get("error") or P.get("car_retry_radius_m", 0) <= P["car_search_radius_m"]:
+        return res
+    q = res.get("quality") or {}
+    if not q.get("route_gaps"):
+        return res
+    alt = _match_once(pts, mode, {**P, "car_search_radius_m": P["car_retry_radius_m"]}, matcher)
+    qa = alt.get("quality") or {}
+    if (not alt.get("error") and qa.get("route_gaps", 99) < q["route_gaps"]
+            and qa.get("matched_frac", 0) >= q.get("matched_frac", 0)
+            and (qa.get("median_offset_m") or 0) <= (q.get("median_offset_m") or 0) + 5):
+        alt["retried_radius_m"] = P["car_retry_radius_m"]
+        return alt
+    return res
+
+
+def _match_once(pts: list[dict], mode: str, P: dict, matcher: Matcher) -> dict:
     car = mode == "car"
     fast = car and statistics.median([v for v in _speeds(pts)] or [0]) >= P["freeway_kmh"]
     use = [p for p in pts if not p["rough"]] or pts
