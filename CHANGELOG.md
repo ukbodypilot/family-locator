@@ -4,6 +4,8 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+## [3.3.0] -- 2026-12-21
+
 - **Email this track** (envelope button in the time bar): sends the tracks on show, for the time on show,
   as a map picture with times, a larger copy to zoom into, and a list of stops and journeys. It opens in
   the phone's mail app and has no link back to the server. New setting `track_email_recipient`.
