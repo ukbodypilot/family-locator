@@ -48,7 +48,8 @@ The **⋯** button on a device (shown on hover) has:
 ### Showing just some people on the map
 
 The eye button next to each person shows or hides them on the map: their marker, track and
-timeline lane. A person's **⋯** menu has **Show only (name) on the map**. While anyone is hidden, a
+timeline lane. The target button beside it shows **only** that person: everyone else, and the items
+(cars, tags), go off the map. Press it again to bring everyone back. While anyone is hidden, a
 bar at the top of the list says how many are showing, with **Show all** to bring everyone back.
 
 Devices have their own eye button (open **Show devices**). A hidden device stops being used for
@@ -71,6 +72,18 @@ else sees, unlike **Hide this device**, which hides a device for everyone.
 - **Right-click anywhere** for What's here?, Create place here, Copy coordinates and Centre the
   map here.
 
+### Emailing a track
+
+Set up the map the way you want it (who is shown, the time range, the Trail), then press the envelope
+button in the time bar. An email goes to `track_email_recipient` (docs/configuration.md) with:
+
+- a map of the fitted tracks on show, with numbered stops, times along the way and direction arrows;
+- a larger copy attached, to open and zoom into;
+- a list of the stops and journeys with their times. Tapping a stop opens it in Apple Maps.
+
+It opens in the phone's normal mail app. It has no link to your server, so it works anywhere and can be
+forwarded. It covers up to 31 days. User pages don't have the button.
+
 ### Base maps and layers
 
 The layers button (top right) picks the base map and what's drawn on it.
@@ -92,8 +105,10 @@ Every map zooms to level 22. Past a map's real detail, its last tiles are enlarg
 | Layer | What it shows |
 |---|---|
 | People and items | Person markers and AirTags. |
-| Tracks | Each person's path, from their main device. |
-| Tracks coloured by speed | On by default. Colours each track by how fast they were going: purple walking (under 5 mph), blue to 20, yellow to 55, orange to 75, red to 90, magenta above (trains, planes). Grey dashes where no speed can be trusted (more than 15 minutes between fixes). A legend sits bottom left; hover a stretch for its band. Click anywhere on a track to see the nearest fix and its accuracy circle. |
+| Timeline: routes by mode + stops | On by default: the fitted track. Routes matched to roads and railways, coloured by car, walk or train, with a marker per stop. Up to 31 days. |
+| Timeline: raw fixes under the routes | The fixes the fitted track was made from. |
+| Tracks | Each person's path straight from fix to fix, from their main device. Off by default. |
+| Tracks coloured by speed | Off by default; needs **Tracks** on too. Colours each track by how fast they were going: purple walking (under 5 mph), blue to 20, yellow to 55, orange to 75, red to 90, magenta above (trains, planes). Grey dashes where no speed can be trusted (more than 15 minutes between fixes). A legend sits bottom left; hover a stretch for its band. Click anywhere on a track to see the nearest fix and its accuracy circle. |
 | Accuracy circles | How precise each person's fix is. |
 | Every device separately | A small dot for every device, not just each person. |
 | Every fix as a dot | Every saved fix in the range; click one for details and its accuracy circle. Fixes left out as outliers show as dashed grey rings. |

@@ -43,3 +43,4 @@ proxy_prefix = "/family/"
 email_address = ""
 email_app_password = ""
 email_recipient = ""      # comma-separated; blank = email_address
+track_email_recipient = "" # where the "Email track" button sends; blank = email_recipient

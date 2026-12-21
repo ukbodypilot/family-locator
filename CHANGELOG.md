@@ -4,6 +4,15 @@ All notable changes to Family Locator. The version is the git tag.
 
 ## [Unreleased]
 
+- **Email this track** (envelope button in the time bar): sends the tracks on show, for the time on show,
+  as a map picture with times, a larger copy to zoom into, and a list of stops and journeys. It opens in
+  the phone's mail app and has no link back to the server. New setting `track_email_recipient`.
+- **Only this person** button beside each person's eye: hides everyone else and the items; again = everyone.
+- The fitted track (Timeline: routes by mode + stops) is now the one track layer on by default. Tracks,
+  Tracks coloured by speed and the raw fixes start off; browsers with saved layers switch over once.
+- The fitted track also covers cars that report their own position, draws each person as soon as their
+  route is ready, no longer loads twice, and stays on the map during a live refresh.
+
 ## [3.2.4] -- 2026-12-06
 
 - Timeline: two stops named after the same business are joined only when little happened between

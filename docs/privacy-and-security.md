@@ -47,8 +47,11 @@ history.
 |---|---|---|
 | Apple (iCloud) | Your Apple ID session | Every poll, every 5 minutes by default |
 | Gmail | Alert and summary emails | When alerts fire, and once a day |
+| Gmail | A map and list of the tracks on show | When you press **Email this track** |
+| OpenStreetMap tiles | Which map squares the emailed track covers (requested by the server, kept a week in `data/tiles`) | When you press **Email this track** |
+| Apple Maps | One stop's position | When someone taps that stop in a track email |
 | OpenStreetMap Nominatim | The text you type into search, or the point you click for "What's here?" | Only when you do it. Device positions are never sent. |
-| Map tile servers (OSM, Esri, OpenTopoMap, CyclOSM, memomaps, OpenRailwayMap, Thunderforest if set) | Which map squares your browser shows | When you view the map. These requests come from your browser, not the server. |
+| Map tile servers (OSM, Esri, OpenTopoMap, CyclOSM, memomaps, OpenRailwayMap, Thunderforest if set) | Which map squares your browser shows | When you view the map. These requests come from your browser, not the server (except for track emails, above). |
 | Cloudflare | Page traffic, when used through the tunnel | When you use the outside link |
 
 Nothing else is sent: no analytics, no telemetry, no third-party scripts. Fonts and map code are

@@ -392,7 +392,6 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
         timeline.DEFAULTS can be passed as a query parameter (min_stop_seconds=90, match=0...).
         geometry=0 leaves out the map lines and raw fixes (they are always stored with the run)."""
         v = viewer_of(request)
-        allowed = viewer_devices(v) if v else None
         if run:
             if v:
                 raise HTTPException(404, "no such run")
@@ -400,20 +399,61 @@ def create_app(cfg, icloud, airtag, photos, alerter, tesla=None) -> FastAPI:
             if not res:
                 raise HTTPException(404, "no such run")
             return res if geometry else timeline.strip_geometry(res)
-        now = time.time()
-        end = end or now
+        end = end or time.time()
         start = start or end - (hours or 24) * 3600
+        params = {k: request.query_params[k] for k in timeline.DEFAULTS if k in request.query_params}
+        res = _timeline_for(device, person, start, end, v, params, reprocess)
+        return res if geometry else timeline.strip_geometry(res)
+
+    def _timeline_for(device, person, start, end, v=None, params=None, reprocess=False):
+        allowed = viewer_devices(v) if v else None
         if not (0 < end - start <= 31 * 86400):
             raise HTTPException(400, "window must be between 0 and 31 days")
         try:
             dev, owner, others = timeline.resolve(device, person, allowed, start, end)
         except LookupError as e:
             raise HTTPException(404, str(e)) from e
-        params = {k: request.query_params[k] for k in timeline.DEFAULTS if k in request.query_params}
         kw = dict(reprocess=reprocess, owner=owner, others=others, viewer_id=v["id"] if v else None,
                   valhalla_url=cfg.valhalla_url)
-        res = _timeline_job(dev, start, end, params, kw)
-        return res if geometry else timeline.strip_geometry(res)
+        return _timeline_job(dev, start, end, params or {}, kw)
+
+    @app.post("/api/share/email")
+    def share_email(request: Request, body: dict = Body(...)):
+        """Email the track on show: {people: [...], devices: [...], start, end (the loaded range),
+        from, to (the stretch on show), hour12, tz}. Main page only (not in VIEWER_ROUTES)."""
+        from . import share
+        try:
+            start, end = float(body["start"]), float(body["end"])
+            a, b = float(body.get("from") or start), float(body.get("to") or end)
+            who, devs = [str(p) for p in body.get("people") or []], [str(d) for d in body.get("devices") or []]
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, "bad request: people or devices, start and end are needed") from e
+        if not (alerter.smtp_ready() and cfg.track_email_recipient):
+            raise HTTPException(400, "Email isn't set up on the server (see the [email] section of config.toml).")
+        known = {p["name"]: p for p in people(request)}
+        want = [(known[p], {"person": p}) for p in who if p in known]
+        for d in devs:
+            r = db.q1("SELECT name FROM devices WHERE id=?", (d,))
+            if r:
+                want.append(({"display": r["name"], "color": "#5e6b78"}, {"device": d}))
+        results = []
+        for obj, sel in want:
+            try:
+                results.append((obj, _timeline_for(sel.get("device", ""), sel.get("person", ""), start, end)))
+            except HTTPException as e:
+                if e.status_code != 404:      # 404 = this one has no device or fixes: send the others
+                    raise
+        try:
+            msg, info = share.build_email(results, a, b, hour12=bool(body.get("hour12", True)),
+                                          home_zone=body.get("tz"))
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        err = alerter.send_track(msg)
+        if err:
+            raise HTTPException(502, f"The email wasn't sent: {err}")
+        log.info("track emailed: %d people/cars, %d stops, %d moves, %d of %d map tiles missing",
+                 len(results), info["stops"], info["moves"], info["tiles_missing"], info["tiles"])
+        return {"ok": True, "to": cfg.track_email_recipient, **info}
 
     # Timelines are CPU work (map matching, rail fitting): one worker process does them, so loading
     # tracks and positions never waits behind a long one. Recreated if it ever dies.

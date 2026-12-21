@@ -57,6 +57,7 @@ Per-person intervals and follow switches are set on the Setup tab and stored in 
 | `email_address` | blank | | Gmail address to send from. |
 | `email_app_password` | blank | | Gmail app password. |
 | `email_recipient` | blank | | Where alerts go. Blank = `email_address`. Comma-separate several addresses. |
+| `track_email_recipient` | blank | | Where the **Email this track** button sends. Blank = `email_recipient`. |
 | `smtp_host`, `smtp_port` | `smtp.gmail.com`, 465 | | SMTP over SSL. |
 | `low_battery_pct` | 15 | yes | Low-battery alert threshold (0 = off). |
 | `stale_hours` | 12 | yes | Not-reporting alert after this many hours (0 = off). |

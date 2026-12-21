@@ -12,7 +12,7 @@ I-280 S 27.9 mi → Sand Hill Rd 1.9 mi (max 68 mph). Stanford Shopping Center 1
 It is computed from the stored fixes, which it never changes, and everything it uses is local: no
 device position is sent to an outside service.
 
-On the map, switch on **Timeline: routes by mode + stops** in the layers menu: each person's route,
+On the map this is the layer **Timeline: routes by mode + stops**, on by default: each person's route,
 matched to the road network and coloured by mode (car blue, walk green, train orange, unknown grey,
 dashed where it is uncertain or not matched), and a marker per stop. Click a line or stop for the details.
 

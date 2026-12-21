@@ -208,7 +208,7 @@ if (!BASES[baseName]) baseName = "Dark streets (OSM)";
 BASES[baseName].addTo(map);
 
 const L_people = L.layerGroup().addTo(map);
-const L_tracks = L.layerGroup().addTo(map);
+const L_tracks = L.layerGroup();
 const L_acc = L.layerGroup().addTo(map);
 const L_devices = L.layerGroup();
 const L_points = L.layerGroup();
@@ -242,14 +242,20 @@ for (const fn of ["_redraw", "_reset"]) {
 // Saved overlays are restored once the map is visible (see restoreOverlays in start()).
 const overOn = store.get("overlays2", null);
 const overSeen = store.get("overlaysSeen", null);        // overlay names that existed when overlays2 was saved
-const OVER_DEFAULT_ON = new Set(["Tracks coloured by speed"]);   // on for everyone until they turn it off
+/* Four layers draw tracks. The fitted one (routes matched to roads) is the default; the other three are off. */
+const TRACK_LAYERS = ["Tracks", "Tracks coloured by speed", "Timeline: routes by mode + stops", "Timeline: raw fixes under the routes"];
+const OVER_DEFAULT_ON = new Set(["Timeline: routes by mode + stops"]);
 let overlaysRestored = false;
 function restoreOverlays() {
   if (overlaysRestored) return;
   overlaysRestored = true;
   map.invalidateSize();
+  // once per browser: saved choices from before the fitted track became the default go to it too
+  const fitted = store.get("fittedDefault", false);
+  store.set("fittedDefault", true);
   if (overOn) for (const [n, l] of Object.entries(OVER)) {
-    const isNew = !(overSeen || []).includes(n);
+    const isNew = !(overSeen || []).includes(n) || (!fitted && TRACK_LAYERS.includes(n));
+    if (isNew && TRACK_LAYERS.includes(n)) { OVER_DEFAULT_ON.has(n) ? l.addTo(map) : map.removeLayer(l); continue; }
     if (overOn.includes(n) || (isNew && OVER_DEFAULT_ON.has(n))) l.addTo(map); else map.removeLayer(l);
   } else { L_photos.addTo(map); for (const n of OVER_DEFAULT_ON) OVER[n].addTo(map); }
 }
@@ -288,12 +294,22 @@ function setMapOff(keys, off) {
   store.set("mapOff", [...S.mapOff]);
   computeRuns(); drawLanes(); render();
 }
-function showOnly(p) { setMapOff(S.people.filter((x) => x !== p).map((x) => "p:" + x.name), true); setMapOff(["p:" + p.name, ...p.devices.map((d) => d.id)], false); }
+/* Only this person: everyone else and the items (tags, cars) go off the map. */
+const isOnly = (p) => personOn(p) && !S.people.some((x) => x !== p && personOn(x)) && !S.items.some(devOn);
+function showOnly(p) {
+  for (const k of ["p:" + p.name, ...p.devices.map((d) => d.id)]) S.mapOff.delete(k);
+  setMapOff([...S.people.filter((x) => x !== p).map((x) => "p:" + x.name), ...S.items.map((d) => d.id)], true);
+}
 function showEveryone() { S.mapOff.clear(); setMapOff([], false); }
 const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.7 9.7 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
 function eyeBtn(on, label) {
   return `<button class="eye${on ? "" : " is-off"}" aria-pressed="${on}" aria-label="${on ? "Hide" : "Show"} ${esc(label)} on the map" title="${on ? "Hide on the map" : "Show on the map"}">${on ? EYE : EYE_OFF}</button>`;
+}
+const ONLY = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>';
+function onlyBtn(p) {
+  const on = isOnly(p), t = on ? "Show everyone on the map" : `Show only ${firstName(p.display)} on the map`;
+  return `<button class="eye only${on ? " is-on" : ""}" aria-pressed="${on}" aria-label="${esc(t)}" title="${esc(t)}">${ONLY}</button>`;
 }
 const ownerName = (owner) => (S.personByName && S.personByName[owner] ? S.personByName[owner].display : owner);
 const CARRY_RANK = { phone: 0, watch: 1, tablet: 2 };
@@ -645,29 +661,37 @@ async function loadPoints() {
    its label. The server stores every run, so redrawing the same window is cheap. */
 const TL_COL = { car: "#29b6f6", walk: "#66bb6a", train: "#ff7043", vehicle: "#bdbdbd", unknown: "#9e9e9e" };
 const TL_MAX_S = 31 * 86400;
+/* Who gets a fitted track: the people on the map, and cars that report their own position. */
+const tlObjects = () => [
+  ...S.people.filter((p) => personOn(p) && p.carried.length).map((p) => ({ name: p.name, display: p.display, color: p.color, q: "person=" + encodeURIComponent(p.name) })),
+  ...S.items.filter((d) => kindOf(d) === "car" && devOn(d)).map((d) => ({ name: "dev:" + d.id, display: d.name, color: "#7a7f86", device: d.id, q: "device=" + encodeURIComponent(d.id) })),
+];
 /* Each request is for one range. An answer for a range the page has since left (Live -> 6h while the
    24 h timelines were still loading) is thrown away, and a request made while one is running is
    queued, not dropped: otherwise the old range's routes stay drawn on the new range. */
-let tlBusy = false, tlLast = 0, tlAgain = false, tlSeq = 0;
+let tlBusy = false, tlLast = 0, tlAgain = false, tlSeq = 0, tlRange = [0, 0];
+const tlNear = (r, tol) => Math.abs(S.start - r[0]) <= tol && Math.abs(S.end - r[1]) <= tol;
 async function loadTimelineLayer() {
-  if (!(map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) return;
-  if (tlBusy) { tlAgain = true; return; }
-  if (S.end - S.start > TL_MAX_S) { L_tl.clearLayers(); L_tlraw.clearLayers(); toast("The timeline covers up to 31 days: choose a shorter range.", 4000); return; }
+  if (!S.end || !(map.hasLayer(L_tl) || map.hasLayer(L_tlraw))) return;
+  if (tlBusy) { if (!tlNear(tlRange, 120)) tlAgain = true; return; }       // already fetching this range
+  if (S.end - S.start > TL_MAX_S) { tlRes = []; L_tl.clearLayers(); L_tlraw.clearLayers(); toast("The fitted track covers up to 31 days: choose a shorter range, or switch on Tracks in the layers menu.", 6000); return; }
   tlBusy = true; tlLast = now();
   const seq = ++tlSeq, a = S.start, b = S.end;
-  tlRes = []; tlKey = "";
-  L_tl.clearLayers(); L_tlraw.clearLayers();          // never leave another range's routes on show
+  // A live refresh (the same range, moved on a little) keeps the routes on show until the new ones
+  // are all in. Any other range clears them at once and draws each person as their answer arrives.
+  const refresh = tlRes.length > 0 && tlNear(tlRange, 900);
+  tlRange = [a, b];
+  if (!refresh) { tlRes = []; tlKey = ""; L_tl.clearLayers(); L_tlraw.clearLayers(); }
+  const stale = () => seq !== tlSeq || !tlNear([a, b], 120);
   try {
-    const ppl = S.people.filter(personOn).filter((p) => p.carried.length);
+    const ppl = tlObjects();
     tlAsked = new Set(ppl.map((p) => p.name));       // asked, answered or not: never re-asked in a loop
-    const res = await Promise.all(ppl.map((p) => api(`/api/timeline?person=${encodeURIComponent(p.name)}&start=${a}&end=${b}`, { timeout: 120000 })
-      .then((r) => [p, r]).catch((e) => [p, { error: e.message }])));
-    const stale = seq !== tlSeq || Math.abs(S.start - a) > 120 || Math.abs(S.end - b) > 120;
-    if (!stale) {
-      tlRes = res.filter(([, r]) => !r.error);
-      tlKey = "";
-      redrawTimeline();
-    } else tlAgain = true;
+    const res = [];
+    await Promise.all(ppl.map((p) => api(`/api/timeline?${p.q}&start=${a}&end=${b}`, { timeout: 120000 })
+      .then((r) => { res.push([p, r]); if (!refresh && !stale()) { tlRes = [...res]; tlKey = ""; redrawTimeline(); } })
+      .catch(() => { /* nothing for this one: the others are still drawn */ })));
+    if (stale()) tlAgain = true;
+    else { tlRes = res; tlKey = ""; redrawTimeline(); }
   } finally {
     tlBusy = false;
     if (tlAgain) { tlAgain = false; loadTimelineLayer(); }
@@ -680,14 +704,14 @@ var tlRes = [], tlKey = "", tlAsked = new Set();   // var: render() may run befo
 function tlWindow() { const tr = trailSec(); return [tr ? Math.max(S.start, S.t - tr) : S.start, S.t]; }
 function redrawTimeline() {
   // who is on the map is part of what's drawn: hiding someone takes their routes off at once
-  const shown = S.people.filter(personOn).map((p) => p.name);
+  const shown = tlObjects().map((p) => p.name);
   const [a, b] = tlWindow(), key = `${Math.round(a / 30)}|${Math.round(b / 30)}|${tlRes.length}|${shown.join(",")}`;
   if (key === tlKey) return;
   tlKey = key;
   L_tl.clearLayers(); L_tlraw.clearLayers();
   for (const [p, r] of tlRes) if (shown.includes(p.name)) drawTimeline(p, r, a, b);
   // someone shown again whose timeline wasn't fetched (hidden at the time): fetch it
-  if (!tlBusy && S.people.some((p) => personOn(p) && p.carried.length && !tlAsked.has(p.name))) loadTimelineLayer();
+  if (!tlBusy && shown.some((n) => !tlAsked.has(n))) loadTimelineLayer();
 }
 function drawTimeline(p, r, wa = -Infinity, wb = Infinity) {
   const today = new Date().toDateString();
@@ -731,6 +755,20 @@ function drawTimeline(p, r, wa = -Infinity, wb = Infinity) {
     }
   }
 }
+/* Email the fitted track on show (these people, this stretch of time) as a picture and a list. */
+$("#mailBtn").onclick = async (e) => {
+  const b = e.currentTarget, objs = tlObjects(), [from, to] = tlWindow();
+  if (!objs.length) return toast("Nobody is shown on the map, so there is no track to email.");
+  if (S.end - S.start > TL_MAX_S) return toast("A track email covers up to 31 days: choose a shorter range.", 5000);
+  const o = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
+  b.disabled = true; b.classList.add("sending"); toast("Making the map and sending it…", 60000);
+  try {
+    const r = await api("/api/share/email", { method: "POST", timeout: 170000, body: {
+      people: objs.filter((x) => !x.device).map((x) => x.name), devices: objs.filter((x) => x.device).map((x) => x.device),
+      start: S.start, end: S.end, from, to, hour12: !!o.hour12, tz: o.timeZone } });
+    toast(`Emailed the track to ${r.to}.${r.tiles_missing ? " Parts of the map background couldn't be loaded." : ""}`, 6000);
+  } catch (err) { toast(err.message, 8000); } finally { b.disabled = false; b.classList.remove("sending"); }
+};
 map.on("overlayadd", (e) => { if (e.layer === L_tl || e.layer === L_tlraw) loadTimelineLayer(); });
 function fitAll() {
   const ll = [];
@@ -1216,7 +1254,7 @@ function renderPeople() {
     box.innerHTML = `<div class="person-main" tabindex="0" role="button" aria-label="Show ${esc(p.display)} on the map">
         <div class="avatar" style="background:${p.color}">${esc(initials(p.display))}</div>
         <div class="person-name">${esc(p.display)}${p.display !== p.name ? ` <span class="muted small" title="Name in Apple's family data">${esc(p.name)}</span>` : ""}</div>
-        <div class="person-side"><span class="side-btns">${eyeBtn(pOn, p.display)}<button class="dev-more person-more" aria-label="Actions for ${esc(p.display)}" aria-haspopup="menu" aria-expanded="false">⋯</button></span>${st.pos ? `<span>${esc(st.when)}</span>` : ""}${battHTML(dev)}</div>
+        <div class="person-side"><span class="side-btns">${onlyBtn(p)}${eyeBtn(pOn, p.display)}<button class="dev-more person-more" aria-label="Actions for ${esc(p.display)}" aria-haspopup="menu" aria-expanded="false">⋯</button></span>${st.pos ? `<span>${esc(st.when)}</span>` : ""}${battHTML(dev)}</div>
         <div class="person-status ${st.stale ? "stale" : ""}">${st.text}${sp ? ` <span class="speed" title="Average of the last ${sp.fixes} fixes over ${dur(sp.span / 60)}">· ${fmtSpeed(sp)}</span>` : ""}${followBadge(p)}</div>
       </div>
       <div class="devs"><button class="devs-toggle" aria-expanded="${open}">${open ? "Hide" : "Show"} ${devs.length} device${devs.length === 1 ? "" : "s"}</button><div class="dev-list"></div></div>`;
@@ -1230,7 +1268,7 @@ function renderPeople() {
       }
     }
     const go = () => { if (st.pos) { fly([st.pos.p[1], st.pos.p[2]], Math.max(map.getZoom(), 15)); setLock({ kind: "p", name: p.name }, [st.pos.p[1], st.pos.p[2]]); } else toast(`No location for ${p.display} yet.`); if (isPhone()) $("#app").classList.add("noside"); };
-    $(".person-main", box).onclick = (e) => { if (e.target.closest(".eye")) return setMapOff(["p:" + p.name], pOn); if (e.target.closest(".person-more")) return personMenu(p, e.target.closest(".person-more")); go(); };
+    $(".person-main", box).onclick = (e) => { if (e.target.closest(".only")) return isOnly(p) ? showEveryone() : showOnly(p); if (e.target.closest(".eye")) return setMapOff(["p:" + p.name], pOn); if (e.target.closest(".person-more")) return personMenu(p, e.target.closest(".person-more")); go(); };
     $(".person-main", box).onkeydown = (e) => { if (e.target.closest("button")) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
     if (!S.viewer) $(".avatar", box).title = "Change colour";
     if (!S.viewer) $(".avatar", box).onclick = (e) => { e.stopPropagation(); pickColor(p.color, async (c) => { await api(`/api/people/${encodeURIComponent(p.name)}`, { method: "PATCH", body: { color: c } }); await refreshAll(); }); };
@@ -1277,7 +1315,7 @@ function devMenu(d, btn) {
 }
 function personMenu(p, btn) {
   const r = btn.getBoundingClientRect(); btn.setAttribute("aria-expanded", "true");
-  const showItem = S.people.filter(personOn).length === 1 && personOn(p)
+  const showItem = isOnly(p)
     ? ["Show everyone on the map", showEveryone] : [`Show only ${firstName(p.display)} on the map`, () => showOnly(p)];
   const insItem = ["Insights", () => { const d = primaryOf(p) || p.carried[0]; if (d) openInsights(d.id); }];
   if (S.viewer) return openMenu(r.left - 150, r.bottom + 4, [showItem, insItem], p.display);
@@ -1289,9 +1327,7 @@ function personMenu(p, btn) {
       await refreshAll(); toast(n.trim() ? `Renamed to ${n.trim()}.` : `Using Apple's name, ${p.name}.`);
     }],
     ["Change colour", () => pickColor(p.color, async (c) => { await api(`/api/people/${encodeURIComponent(p.name)}`, { method: "PATCH", body: { color: c } }); await refreshAll(); })],
-    S.people.filter(personOn).length === 1 && personOn(p)
-      ? ["Show everyone on the map", showEveryone]
-      : [`Show only ${firstName(p.display)} on the map`, () => showOnly(p)],
+    showItem,
     ["Insights", () => { const d = primaryOf(p) || p.carried[0]; if (d) openInsights(d.id); }],
     p.tracking && p.tracking.following
       ? ["Stop following", () => followPerson(p, 0)]

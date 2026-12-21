@@ -149,10 +149,22 @@ class Alerter:
         msg["From"] = c.email_address
         msg["To"] = to
         msg["Subject"] = f"[Family Locator] {subject}"
+        return self._deliver(msg, to)
+
+    def send_track(self, msg) -> str | None:
+        """Send a track email (share.build_email) as it is: no links to this server are added."""
+        if not (self.smtp_ready() and self.cfg.track_email_recipient):
+            return "email not configured"
+        msg["From"] = self.cfg.email_address
+        msg["To"] = self.cfg.track_email_recipient
+        return self._deliver(msg, self.cfg.track_email_recipient)
+
+    def _deliver(self, msg, to: str) -> str | None:
+        c = self.cfg
         try:
             with _email_lock, smtplib.SMTP_SSL(c.smtp_host, c.smtp_port, timeout=20) as s:
                 s.login(c.email_address, c.email_app_password)
-                s.sendmail(c.email_address, [r.strip() for r in to.split(",")], msg.as_string())
+                s.send_message(msg, c.email_address, [r.strip() for r in to.split(",")])
             COUNTERS["emails_sent"] += 1
             return None
         except Exception as e:  # noqa: BLE001 - report every failure, never crash a poller

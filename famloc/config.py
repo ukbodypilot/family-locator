@@ -55,6 +55,7 @@ class Config:
     email_address: str = ""
     email_app_password: str = ""
     email_recipient: str = ""
+    track_email_recipient: str = ""  # where "Email track" sends; blank = email_recipient
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
     low_battery_pct: int = 15
@@ -105,6 +106,8 @@ def load() -> Config:
                 cfg.extra[k] = v
     if not cfg.email_recipient:
         cfg.email_recipient = cfg.email_address
+    if not cfg.track_email_recipient:
+        cfg.track_email_recipient = cfg.email_recipient
     return cfg
 
 

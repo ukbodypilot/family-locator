@@ -835,6 +835,73 @@ def test_points_over_limit_are_thinned_not_cut_off():
     assert len(a) + len(b) <= 60
 
 
+
+def _track(monkey_tiles=True):
+    """A made-up day: home, a drive, a shop, a walk that is still going on."""
+    t = 1_700_000_000
+    stop = lambda a, b, n, ll: {"type": "stop", "start": a, "end": b, "place": {"name": n, "confidence": "high"},  # noqa: E731
+                                "confidence": "high", "centroid": ll}
+    leg = {"mode": "car", "start": t + 3600, "end": t + 4500, "distance_m": 9000, "max_kmh": 80, "confidence": "high",
+           "geometry": [[37.77, -122.42], [37.75, -122.40], [37.72, -122.38]], "roads": [],
+           "raw": [[t + 3600 + k * 60, 37.77 - k * .0033, -122.42 + k * .0026, 8, "GPS"] for k in range(16)]}
+    return t, {"timezone": "America/Los_Angeles", "segments": [
+        stop(t, t + 3600, "Home", [37.77, -122.42]), {"type": "move", "start": t + 3600, "end": t + 4500, "legs": [leg]},
+        stop(t + 4500, t + 6000, "Shop <1>", [37.72, -122.38])]}
+
+
+def test_track_email_is_self_contained():
+    from famloc import share
+    t, res = _track()
+    old, share._tile = share._tile, lambda z, x, y: None          # no network in tests
+    try:
+        msg, info = share.build_email([({"display": "Kim", "color": "#c8385a"}, res)], t, t + 7200)
+        try:
+            share.build_email([({"display": "Kim", "color": "#c8385a"}, res)], t + 90000, t + 99000)
+            raise AssertionError("an empty window must not be sent")
+        except LookupError:
+            pass
+        # only what is inside the window
+        part, pinfo = share.build_email([({"display": "Kim", "color": "#c8385a"}, res)], t + 5000, t + 7200)
+    finally:
+        share._tile = old
+    assert (info["stops"], info["moves"]) == (2, 1) and info["tiles_missing"] == info["tiles"] > 0
+    assert (pinfo["stops"], pinfo["moves"]) == (1, 0)
+    kinds = [p.get_content_type() for p in msg.walk()]
+    assert kinds.count("image/jpeg") == 2 and "text/plain" in kinds and "text/html" in kinds
+    html = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_content()
+    import re as _re
+    links = _re.findall(r'(?:href|src)="([^"]+)"', html)
+    assert links and all(u.startswith(("https://maps.apple.com/", "cid:")) for u in links), links
+    assert "Shop &lt;1&gt;" in html and "<1>" not in html
+    text = next(p for p in msg.walk() if p.get_content_type() == "text/plain").get_content()
+    assert "until 3:13 PM: Home" in text and "3:28" in text, text
+
+
+def test_track_email_endpoint():
+    from famloc import share
+    c, web = _client()
+    _users_world()
+    r = c.post("api/share/email", json={"people": ["Kim"], "start": 1, "end": 2})
+    assert r.status_code == 401
+    _main_login(c)
+    r = c.post("api/share/email", json={"people": ["Kim"]})
+    assert r.status_code == 400
+    r = c.post("api/share/email", json={"people": ["Kim"], "start": 500, "end": 2000})
+    assert r.status_code == 400 and "set up" in r.json()["detail"]
+    # a user page can't send
+    v = c.post("api/viewers", json={"name": "Aunt", "people": ["Kim"]}).json()
+    tok = v["lan_link"].rstrip("/").split("/")[-1]
+    assert c.post(f"v/{tok}/api/share/email", json={"people": ["Kim"], "start": 500, "end": 2000}).status_code == 403
+    sent = []
+    old = (al.smtp_ready, al._deliver, cfg.track_email_recipient, share._tile)
+    al.smtp_ready, al._deliver = (lambda: True), (lambda msg, to: sent.append((msg, to)))
+    cfg.track_email_recipient, share._tile = "map@example.com", (lambda z, x, y: None)
+    try:
+        r = c.post("api/share/email", json={"people": ["Nobody"], "start": 500, "end": 2000})
+        assert r.status_code == 404 and not sent
+    finally:
+        al.smtp_ready, al._deliver, cfg.track_email_recipient, share._tile = old
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

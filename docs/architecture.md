@@ -127,6 +127,7 @@ strict-origin`, so the secret never leaves in a Referer header.
 | DELETE | `/api/photos/{icloud\|folder}` | Remove an imported photo source. |
 | GET | `/api/digest`; POST `/api/digest/send` | Preview or send the daily summary. |
 | POST | `/api/email/test` | Send a test email. |
+| POST | `/api/share/email` | Email the fitted track on show (`people`, `devices`, `start`, `end`, `from`, `to`); made in `famloc/share.py`. |
 | GET | `/api/geocode?q[&lat&lon]`, `/api/reverse?lat&lon` | Address search and "What's here?". |
 | GET, POST | `/api/viewers` | List or create user pages (main page only). |
 | PUT, DELETE | `/api/viewers/{id}` | Edit or delete one; deleting removes its places and alerts. |
